@@ -409,4 +409,9 @@ public class IsidaEntity extends TameableEntity {
         }
         this.applyLevel();
     }
+
+        @Override
+    public net.minecraft.world.EntityView method_48926() {
+        return this.getWorld();
+    }
 }
