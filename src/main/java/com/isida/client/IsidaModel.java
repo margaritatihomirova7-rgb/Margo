@@ -5,7 +5,7 @@ import com.isida.IsidaMod;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.model.Dilation;
-import net.minecraft.client.model.EntityModelPartNames;
+import net.minecraft.client.render.entity.model.EntityModelPartNames;
 import net.minecraft.client.model.ModelData;
 import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.model.ModelPartBuilder;
