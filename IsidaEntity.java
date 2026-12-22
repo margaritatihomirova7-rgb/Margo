@@ -1,10 +1,22 @@
 package com.isida;
 
+import net.minecraft.block.AbstractBannerBlock;
+import net.minecraft.block.BedBlock;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.CandleBlock;
+import net.minecraft.block.CarpetBlock;
+import net.minecraft.block.ChestBlock;
+import net.minecraft.block.CraftingTableBlock;
+import net.minecraft.block.FlowerPotBlock;
+import net.minecraft.block.LanternBlock;
+import net.minecraft.block.TorchBlock;
+import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.ActiveTargetGoal;
 import net.minecraft.entity.ai.goal.AttackWithOwnerGoal;
-import net.minecraft.entity.ai.goal.FollowOwnerGoal;
+import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.LookAroundGoal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
 import net.minecraft.entity.ai.goal.MeleeAttackGoal;
@@ -13,6 +25,7 @@ import net.minecraft.entity.ai.goal.SitGoal;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.ai.goal.TrackOwnerAttackerGoal;
 import net.minecraft.entity.ai.goal.WanderAroundFarGoal;
+import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttribute;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
@@ -22,14 +35,26 @@ import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.mob.CreeperEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.PhantomEntity;
+import net.minecraft.entity.mob.WardenEntity;
+import net.minecraft.entity.passive.AnimalEntity;
+import net.minecraft.entity.passive.CatEntity;
+import net.minecraft.entity.passive.ChickenEntity;
+import net.minecraft.entity.passive.CowEntity;
 import net.minecraft.entity.passive.PassiveEntity;
+import net.minecraft.entity.passive.PigEntity;
+import net.minecraft.entity.passive.RabbitEntity;
+import net.minecraft.entity.passive.SheepEntity;
 import net.minecraft.entity.passive.TameableEntity;
+import net.minecraft.entity.passive.VillagerEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.FoodComponent;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.tag.ItemTags;
+import net.minecraft.registry.tag.StructureTags;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundEvent;
@@ -38,8 +63,16 @@ import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Hand;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameRules;
+import net.minecraft.world.LightType;
 import net.minecraft.world.World;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.UUID;
 
 /**
@@ -51,15 +84,186 @@ public class IsidaEntity extends TameableEntity {
     public static final int MAX_HUNGER = 100;
     public static final int MAX_LEVEL = 20;
 
+    private static final int FEAR_WARDEN = 1;
+    private static final int FEAR_PHANTOM = 2;
+    private static final int FEAR_THUNDER = 3;
+    private static final int FEAR_DARK = 4;
+    private static final int FEAR_VILLAGER = 5;
+
+    // ---------------------------------------------------------------- Фразы
+
+    /** Случайные фразы (раз в 10-15 минут). */
+    private static final String[] IDLE_LINES = {
+        "Я тебя так люблю! Когда покормишь? Когда завтрак в постель?",
+        "Я не толстая, я просто величественная.",
+        "Не думай, что я тебя люблю. Ты просто мой любимый слуга.",
+        "Сегодня я разрешила себе быть прекрасной. Как обычно.",
+        "Ты сегодня очень красивая!",
+        "Я люблю тебя!",
+        "Погладь меня!",
+        "Моё хобби — наблюдать, как ты работаешь.",
+        "Я не ленюсь. Я экономлю королевскую энергию.",
+        "Мурчание? Это звук работающего величия.",
+        "Мы с тобой такие особенные! С того дня как появились на свет. Я свободная, а ты моя рабыня.",
+        "Я доверяю тебе своё пузико. Это огромная честь, между прочим.",
+        "Ты мой человек. Так что не вздумай принадлежать кому-то ещё."
+    };
+
+    /** Мемные фразы. */
+    private static final String[] MEME_LINES = {
+        "Ой, всё!",
+        "Я не ленивая, я в режиме экономии энергии.",
+        "Мяу. Это не просьба, это констатация факта.",
+        "Если что, я тут главная.",
+        "Это не баг, это фича!",
+        "Вижу цель — не вижу препятствий!",
+        "Только не говори мне, что это был крипер...",
+        "А давай ничего не будем делать? Мне нравится!",
+        "Минуточку, я что-то забыла... а, нет, показалось.",
+        "Ну, за работу, товарищи!",
+        "Я не толстая, я пушистая.",
+        "Однажды я стану самой сильной! Или хотя бы сытой."
+    };
+
+    private static final String SUN_LINE = "Солнце светит исключительно для меня.";
+    private static final String MEDITATE_LINE = "Я не сплю. Я медитирую на королевском уровне.";
+    private static final String HOUSE_LINE = "Если я переворошила весь дом, значит, всё стояло неправильно.";
+
+    private static final String[] RAIN_LINES = {
+        "Ужасная погода!",
+        "Ужасная погода! Моя шёрстка!",
+        "Ужасная погода! Кто вообще заказал дождь?"
+    };
+
+    private static final String[] FOOD_LINES = {
+        "Я вижу обед!",
+        "Я вижу обед! Давай поохотимся?",
+        "Обед на горизонте!"
+    };
+
+    private static final String SHEEP_LINE = "Я вижу овцу. Она недостаточно уважительно на меня посмотрела.";
+    private static final String RABBIT_LINE = "Почему тут зайцы?";
+    private static final String WATER_LINE = "Ты мой потужноплав.";
+
+    private static final String[] GREET_LINES = {
+        "О, мой верный подданный явился.",
+        "Ты пришёл ко мне без подарка? Смело. Очень смело.",
+        "Я не ждала тебя! Просто проверяла, не сбежал ли мой слуга.",
+        "Когда тебя долго нет, становится скучно. Вот и всё."
+    };
+
+    private static final String[] LEAVE_LINES = {
+        "Эй! Куда собрался?! Я ещё не закончила тобой командовать!",
+        "...Ты ведь вернёшься?",
+        "Предатель! А кто будет приносить мне рыбу?!"
+    };
+
+    private static final String[] OWNER_HURT_LINES = {
+        "Я бы помогла, но королевские лапки не для этого.",
+        "Хмф. Даже защитить себя не можешь. Придётся присматривать за тобой."
+    };
+
+    private static final String OWNER_LOW_HP_LINE = "Не смей погибать! Кто будет меня кормить?!";
+
+    private static final String[] OWNER_DEATH_LINES = {
+        "Эй! Кто разрешил тебе умирать без моего согласия?!",
+        "Ну я же говорила, боже, позор."
+    };
+
+    private static final String BED_LINE = "Это моя кровать. Но можешь спать рядом. На полу.";
+
+    private static final String[] CAT_LINES = {
+        "Про какого жирного кота ты там всё время думаешь?! У тебя ведь есть я!",
+        "Не смей смотреть на других кошек. У тебя уже есть королева.",
+        "Ну я же говорила, боже, позор."
+    };
+
+    private static final String FISH_LINE = "Хм. Рыба. Неплохо. Можешь остаться в живых.";
+    private static final String NOT_ENOUGH_LINE = "Это всё? Я требовала пир, а не перекус!";
+    private static final String ENOUGH_LINE = "Вкусно... Н-но я и не сомневалась, что ты умеешь выбирать!";
+    private static final String SERVE_LINE = "Ты начинаешь понимать, как обслуживать королевскую особу.";
+
+    // Страхи (она присаживается и говорит, чего боится).
+    private static final String[] THUNDER_LINES = {
+        "Гром! Я не боюсь... просто присяду. На всякий случай.",
+        "Молния! У меня усы встали дыбом!",
+        "Кто там так громко ругается на небе?!"
+    };
+
+    private static final String[] DARK_LINES = {
+        "Тут слишком темно! Кто выключил свет?!",
+        "Я не боюсь темноты. Я просто её уважаю. Издалека.",
+        "Поставь факел, пожалуйста... Я не прошу, я требую!"
+    };
+
+    private static final String[] PHANTOM_LINES = {
+        "Фантом! Эта летучая гадость опять тут! Я не прячусь, я тактически присела.",
+        "Небо кишит фантомами! Это всё из-за того, что ты не спишь!"
+    };
+
+    private static final String[] WARDEN_LINES = {
+        "Т-тихо... Это Хранитель. Не дыши. Не двигайся. И вообще, давай уйдём!",
+        "Он огромный и страшный! Королевы не убегают, они стратегически отступают!"
+    };
+
+    private static final String[] VILLAGER_LINES = {
+        "Они на меня смотрят... Эти жители какие-то подозрительные!",
+        "Хрмм, хрмм... Что они вообще хотят сказать?!",
+        "Жители слишком много торгуют и слишком мало разговаривают. Мне не по себе."
+    };
+
+    // Радость от находок.
+    private static final String[] VILLAGE_LINES = {
+        "Деревня! Настоящие дома! Там, наверное, есть тёплая кровать... и рыба?!",
+        "Смотри, деревня! Давай заглянем? Я не буду воровать. Почти.",
+        "Люди! Много людей! Пойдём знакомиться... только ты первая."
+    };
+
+    private static final String[] SHIPWRECK_LINES = {
+        "Корабль! Затонувший! Тут должен быть сундук... или рыбка!",
+        "Ого, старый корабль! Давай обыщем, пока он не передумал тонуть."
+    };
+
+    private static final String[] PORTAL_LINES = {
+        "Ого, старый портал! Здесь пахнет приключениями и сыростью!",
+        "Что это за странные развалины? Хочу посмотреть поближе, только ты иди первая."
+    };
+
+    // ---------------------------------------------------------------- Состояние
+
     private int level = 1;
     private int xp = 0;
     private int hunger = 80;
     private long lastTalkTime = -1000L;
+    private boolean waterComplained = false;
+
+    private long nextChatter = -1L;
+    private long nextWreck = -1L;
+    private final ArrayList<String> recentLines = new ArrayList<>();
+    private long lastSeenOwner = -1L;
+    private float lastOwnerHealth = -1.0F;
+    private boolean ownerWasAlive = true;
+    private boolean ownerWasSleeping = false;
+    private boolean leaveWarned = false;
+    private long hurtReactionAfter = 0L;
+    private long catReactionAfter = 0L;
+    private long kneelDeadline = -1L;
+    private long foodRequestTime = -1L;
+    private int petCount = 0;
+    private long lastPetTime = -1000L;
+
+    private boolean crouching = false;
+    private long fearUntil = -1L;
+    private long fearLineAfter = 0L;
+    private long villagerFearAfter = 0L;
+    private long joyAfter = 0L;
+    private BlockPos lastJoyPos = null;
 
     public IsidaEntity(EntityType<? extends IsidaEntity> type, World world) {
         super(type, world);
         this.setPersistent();
         this.setCustomNameVisible(true);
+        this.setPathfindingPenalty(PathNodeType.WATER, -1.0F);
         this.applyLevel();
     }
 
@@ -78,7 +282,7 @@ public class IsidaEntity extends TameableEntity {
         this.goalSelector.add(1, new SwimGoal(this));
         this.goalSelector.add(2, new SitGoal(this));
         this.goalSelector.add(3, new MeleeAttackGoal(this, 1.2, true));
-        this.goalSelector.add(4, new FollowOwnerGoal(this, 1.1, 8.0F, 2.5F, false));
+        this.goalSelector.add(4, new CarefulFollowGoal(this, 1.1));
         this.goalSelector.add(5, new WanderAroundFarGoal(this, 0.8));
         this.goalSelector.add(6, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
         this.goalSelector.add(7, new LookAroundGoal(this));
@@ -88,6 +292,79 @@ public class IsidaEntity extends TameableEntity {
         this.targetSelector.add(3, new RevengeGoal(this));
         this.targetSelector.add(4, new ActiveTargetGoal<>(this, HostileEntity.class, 10, true, false,
             target -> !(target instanceof CreeperEntity)));
+    }
+
+    /**
+     * Идёт за хозяином. Воды боится (обходит), но если хозяин дальше 20 блоков
+     * или она уже в воде, плывёт за ним напрямик.
+     */
+    static class CarefulFollowGoal extends Goal {
+        private final IsidaEntity isida;
+        private final double speed;
+        private LivingEntity owner;
+        private int recalc;
+
+        CarefulFollowGoal(IsidaEntity isida, double speed) {
+            this.isida = isida;
+            this.speed = speed;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.LOOK));
+        }
+
+        @Override
+        public boolean canStart() {
+            LivingEntity o = this.isida.getOwner();
+            if (o == null || o.isSpectator() || this.isida.isSitting()) {
+                return false;
+            }
+            if (this.isida.squaredDistanceTo(o) < 64.0) {
+                return false;
+            }
+            this.owner = o;
+            return true;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            if (this.owner == null || !this.owner.isAlive() || this.isida.isSitting()) {
+                return false;
+            }
+            return this.isida.squaredDistanceTo(this.owner) > 6.25;
+        }
+
+        @Override
+        public void start() {
+            this.recalc = 0;
+        }
+
+        @Override
+        public void stop() {
+            this.owner = null;
+            this.isida.getNavigation().stop();
+            this.isida.setPathfindingPenalty(PathNodeType.WATER, -1.0F);
+        }
+
+        @Override
+        public void tick() {
+            this.isida.getLookControl().lookAt(this.owner, 10.0F, this.isida.getMaxLookPitchChange());
+            if (--this.recalc > 0) {
+                return;
+            }
+            this.recalc = this.getTickCount(10);
+
+            double distSq = this.isida.squaredDistanceTo(this.owner);
+            boolean ownerFar = distSq > 400.0;
+            boolean allowWater = ownerFar || this.isida.isTouchingWater();
+
+            if (ownerFar && !this.isida.waterComplained) {
+                this.isida.waterComplained = true;
+                this.isida.sayRaw("Ты куда поплыл?! Я воду терпеть не могу, но ладно, плыву за тобой!");
+            } else if (!ownerFar) {
+                this.isida.waterComplained = false;
+            }
+
+            this.isida.setPathfindingPenalty(PathNodeType.WATER, allowWater ? 0.0F : -1.0F);
+            this.isida.getNavigation().startMovingTo(this.owner, this.speed);
+        }
     }
 
     @Override
@@ -109,6 +386,12 @@ public class IsidaEntity extends TameableEntity {
     @Override
     public boolean isBreedingItem(ItemStack stack) {
         return false;
+    }
+
+    /** Нужен в версии 1.20.1, чтобы класс компилировался. */
+    @Override
+    public net.minecraft.world.EntityView method_48926() {
+        return this.getWorld();
     }
 
     // ---------------------------------------------------------------- Звуки (немного мяу)
@@ -144,15 +427,61 @@ public class IsidaEntity extends TameableEntity {
         if (t <= 0) {
             return;
         }
+        long now = this.getWorld().getTime();
+
+        // Пока ей страшно, она держится присевшей.
+        if (this.crouching) {
+            this.setSneaking(true);
+            this.setPose(EntityPose.CROUCHING);
+        }
+
+        // Враждебные мобы видят в ней игрока, а криперы её боятся.
+        if (t % 20 == 0) {
+            this.aggroNearbyMobs();
+        }
+
+        // Следит за хозяйкой: встреча, урон, смерть, коты, сон.
+        if (t % 4 == 0) {
+            this.watchOwner(now);
+        }
+
+        // Страхи: гроза, темнота, фантомы, Хранитель, редко жители.
+        if (t % 40 == 20) {
+            this.checkFear(now);
+        }
+
+        // Радость от деревень и построек.
+        if (t % 100 == 70) {
+            this.checkDiscovery(now);
+        }
+
+        // Случайные фразы раз в 10-15 минут.
+        if (t % 100 == 50) {
+            this.ambientChatter(now);
+        }
+
+        // «Навести порядок» дома примерно раз в час.
+        if (t % 200 == 100) {
+            this.houseWreck(now);
+        }
 
         // Голод: -1 примерно каждые 20 секунд.
         if (t % 400 == 0 && this.hunger > 0) {
             this.hunger--;
-            if (this.hunger == 30 || this.hunger == 10) {
-                this.say(IsidaTalk.Topic.HUNGRY, true);
+            if (this.hunger == 30) {
+                this.sayRaw("Ты моя любимая хозяйка! Где рыба?");
+                this.foodRequestTime = now;
+            } else if (this.hunger == 10) {
+                this.sayRaw("Принеси мне рыбу. И желательно на золотом подносе.");
             } else if (this.hunger == 0) {
                 this.say(IsidaTalk.Topic.STARVING, true);
             }
+        }
+
+        // Просила еду, но её не покормили.
+        if (this.foodRequestTime >= 0L && now - this.foodRequestTime > 2400L) {
+            this.foodRequestTime = -1L;
+            this.sayRaw("Мяу? Это был приказ, а не просьба!");
         }
 
         // Совсем голодная — теряет здоровье.
@@ -172,12 +501,461 @@ public class IsidaEntity extends TameableEntity {
                 this.addXp(1);
             }
         }
+    }
 
-        // Иногда что-нибудь скажет.
-        if (t % 6000 == 3000) {
-            this.say(IsidaTalk.Topic.IDLE, false);
+    private void aggroNearbyMobs() {
+        Box area = this.getBoundingBox().expand(16.0);
+        for (HostileEntity mob : this.getWorld().getEntitiesByClass(HostileEntity.class, area, e -> true)) {
+            if (mob instanceof CreeperEntity creeper) {
+                this.scareCreeper(creeper);
+            } else if (mob.getTarget() == null && mob.canSee(this)) {
+                mob.setTarget(this);
+            }
         }
     }
+
+    private void scareCreeper(CreeperEntity creeper) {
+        if (creeper.getTarget() == this) {
+            creeper.setTarget(null);
+        }
+        if (this.squaredDistanceTo(creeper) > 64.0) {
+            return;
+        }
+        Vec3d away = creeper.getPos().subtract(this.getPos()).normalize().multiply(8.0);
+        creeper.getNavigation().startMovingTo(
+            creeper.getX() + away.x, creeper.getY(), creeper.getZ() + away.z, 1.3);
+    }
+
+    // ---------------------------------------------------------------- Страхи
+
+    private void startCrouch() {
+        this.crouching = true;
+        this.setSneaking(true);
+        this.setPose(EntityPose.CROUCHING);
+    }
+
+    private void stopCrouch() {
+        if (!this.crouching) {
+            return;
+        }
+        this.crouching = false;
+        this.setSneaking(false);
+        this.setPose(EntityPose.STANDING);
+    }
+
+    private int detectFear(World world) {
+        BlockPos pos = this.getBlockPos();
+        Box area = this.getBoundingBox().expand(16.0);
+        if (!world.getEntitiesByClass(WardenEntity.class, area, e -> true).isEmpty()) {
+            return FEAR_WARDEN;
+        }
+        if (!world.getEntitiesByClass(PhantomEntity.class, area, e -> true).isEmpty()) {
+            return FEAR_PHANTOM;
+        }
+        if (world.isThundering() && world.isSkyVisible(pos)) {
+            return FEAR_THUNDER;
+        }
+        if (world.getLightLevel(LightType.BLOCK, pos) <= 1 && world.getLightLevel(LightType.SKY, pos) <= 1) {
+            return FEAR_DARK;
+        }
+        return 0;
+    }
+
+    /** Жителей она пугается редко: шанс небольшой, и не чаще раза в 10 минут. */
+    private boolean scaredByVillager() {
+        Box area = this.getBoundingBox().expand(6.0);
+        for (VillagerEntity villager : this.getWorld().getEntitiesByClass(VillagerEntity.class, area, e -> true)) {
+            if (this.canSee(villager) && this.random.nextInt(40) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void checkFear(long now) {
+        if (this.isSitting()) {
+            this.stopCrouch();
+            return;
+        }
+        World world = this.getWorld();
+        int fear = this.detectFear(world);
+        boolean villagerFear = false;
+        if (fear == 0 && now >= this.villagerFearAfter && this.scaredByVillager()) {
+            fear = FEAR_VILLAGER;
+            villagerFear = true;
+            this.villagerFearAfter = now + 12000L;
+        }
+
+        if (fear != 0) {
+            this.fearUntil = now + 100L;
+            this.startCrouch();
+            if (villagerFear || now >= this.fearLineAfter) {
+                if (!villagerFear) {
+                    this.fearLineAfter = now + 3600L;
+                }
+                String[] lines;
+                if (fear == FEAR_WARDEN) {
+                    lines = WARDEN_LINES;
+                } else if (fear == FEAR_PHANTOM) {
+                    lines = PHANTOM_LINES;
+                } else if (fear == FEAR_THUNDER) {
+                    lines = THUNDER_LINES;
+                } else if (fear == FEAR_DARK) {
+                    lines = DARK_LINES;
+                } else {
+                    lines = VILLAGER_LINES;
+                }
+                this.sayRaw(lines[this.random.nextInt(lines.length)]);
+            }
+        } else if (now >= this.fearUntil) {
+            this.stopCrouch();
+        }
+    }
+
+    // ---------------------------------------------------------------- Радость от находок
+
+    private void checkDiscovery(long now) {
+        if (now < this.joyAfter) {
+            return;
+        }
+        LivingEntity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity player)) {
+            return;
+        }
+        if (!player.isAlive() || this.squaredDistanceTo(player) > 576.0) {
+            return;
+        }
+        if (!(this.getWorld() instanceof ServerWorld serverWorld)) {
+            return;
+        }
+        BlockPos pos = this.getBlockPos();
+        if (this.lastJoyPos != null && this.lastJoyPos.getSquaredDistance(pos) < 9216.0) {
+            return;
+        }
+
+        String[] lines = null;
+        var accessor = serverWorld.getStructureAccessor();
+        if (accessor.getStructureContaining(pos, StructureTags.VILLAGE).hasChildren()) {
+            lines = VILLAGE_LINES;
+        } else if (accessor.getStructureContaining(pos, StructureTags.SHIPWRECK).hasChildren()) {
+            lines = SHIPWRECK_LINES;
+        } else if (accessor.getStructureContaining(pos, StructureTags.RUINED_PORTAL).hasChildren()) {
+            lines = PORTAL_LINES;
+        } else {
+            Box area = this.getBoundingBox().expand(20.0);
+            if (serverWorld.getEntitiesByClass(VillagerEntity.class, area, e -> true).size() >= 3) {
+                lines = VILLAGE_LINES;
+            }
+        }
+        if (lines == null) {
+            return;
+        }
+
+        this.joyAfter = now + 6000L;
+        this.lastJoyPos = pos;
+        this.stopCrouch();
+        this.sayRaw(lines[this.random.nextInt(lines.length)]);
+        this.jump();
+        this.playSound(SoundEvents.ENTITY_CAT_PURR, 1.0F, 1.0F);
+        serverWorld.spawnParticles(ParticleTypes.HAPPY_VILLAGER,
+            this.getX(), this.getBodyY(0.8), this.getZ(), 12, 0.4, 0.6, 0.4, 0.05);
+    }
+
+    // ---------------------------------------------------------------- «Навести порядок» дома
+
+    private long wreckDelay() {
+        return 60000L + this.random.nextInt(24001);
+    }
+
+    private static boolean isHomeBlock(BlockState state) {
+        return state.getBlock() instanceof BedBlock
+            || state.getBlock() instanceof ChestBlock
+            || state.getBlock() instanceof CraftingTableBlock
+            || state.getBlock() instanceof FlowerPotBlock
+            || state.getBlock() instanceof CarpetBlock
+            || state.getBlock() instanceof AbstractBannerBlock
+            || state.getBlock() instanceof CandleBlock
+            || state.getBlock() instanceof LanternBlock
+            || state.isOf(Blocks.BOOKSHELF);
+    }
+
+    /** Что она может «переставить»: мелкая мебель и декор. Кровати и сундуки не трогает. */
+    private static boolean isWreckable(BlockState state) {
+        return state.getBlock() instanceof CraftingTableBlock
+            || state.getBlock() instanceof FlowerPotBlock
+            || state.getBlock() instanceof CarpetBlock
+            || state.getBlock() instanceof AbstractBannerBlock
+            || state.getBlock() instanceof CandleBlock
+            || state.getBlock() instanceof LanternBlock
+            || state.getBlock() instanceof TorchBlock
+            || state.isOf(Blocks.BOOKSHELF);
+    }
+
+    private void houseWreck(long now) {
+        if (this.nextWreck < 0L) {
+            this.nextWreck = now + this.wreckDelay();
+            return;
+        }
+        if (now < this.nextWreck || this.isSitting()) {
+            return;
+        }
+        World world = this.getWorld();
+        if (!world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) {
+            this.nextWreck = now + this.wreckDelay();
+            return;
+        }
+        // Только дома: над головой крыша.
+        if (world.isSkyVisible(this.getBlockPos())) {
+            this.nextWreck = now + 3600L;
+            return;
+        }
+
+        BlockPos center = this.getBlockPos();
+        boolean home = false;
+        ArrayList<BlockPos> targets = new ArrayList<>();
+        for (BlockPos p : BlockPos.iterate(center.add(-6, -2, -6), center.add(6, 3, 6))) {
+            BlockState state = world.getBlockState(p);
+            if (isHomeBlock(state)) {
+                home = true;
+            }
+            if (isWreckable(state)) {
+                targets.add(p.toImmutable());
+            }
+        }
+        // Нет мебели рядом (например, пещера): значит, не дома.
+        if (!home || targets.isEmpty()) {
+            this.nextWreck = now + 3600L;
+            return;
+        }
+
+        this.sayRaw(HOUSE_LINE);
+        this.swingHand(Hand.MAIN_HAND);
+        this.playSound(SoundEvents.ENTITY_CAT_HISS, 1.0F, 1.0F);
+        int count = 1 + this.random.nextInt(3);
+        for (int i = 0; i < count && !targets.isEmpty(); i++) {
+            BlockPos pos = targets.remove(this.random.nextInt(targets.size()));
+            world.breakBlock(pos, true, this);
+        }
+        this.nextWreck = now + this.wreckDelay();
+    }
+
+    // ---------------------------------------------------------------- Слежка за хозяйкой
+
+    private void watchOwner(long now) {
+        LivingEntity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity player)) {
+            return;
+        }
+
+        // Смерть хозяйки.
+        boolean alive = player.isAlive();
+        if (this.ownerWasAlive && !alive) {
+            this.sayRaw(OWNER_DEATH_LINES[this.random.nextInt(OWNER_DEATH_LINES.length)]);
+        }
+        this.ownerWasAlive = alive;
+        if (!alive) {
+            this.lastOwnerHealth = -1.0F;
+            this.kneelDeadline = -1L;
+            return;
+        }
+
+        // Встреча после разлуки (или заход в игру).
+        double distSq = this.squaredDistanceTo(player);
+        if (distSq < 256.0) {
+            if (this.lastSeenOwner < 0L || now - this.lastSeenOwner > 6000L) {
+                this.sayRaw(GREET_LINES[this.random.nextInt(GREET_LINES.length)]);
+            }
+            this.lastSeenOwner = now;
+        }
+
+        // Ушла далеко, пока Исида сидит.
+        if (this.isSitting() && distSq > 256.0) {
+            if (!this.leaveWarned) {
+                this.leaveWarned = true;
+                this.sayRaw(LEAVE_LINES[this.random.nextInt(LEAVE_LINES.length)]);
+            }
+        } else if (distSq <= 256.0) {
+            this.leaveWarned = false;
+        }
+
+        // Хозяйка получила урон.
+        float health = player.getHealth();
+        if (this.lastOwnerHealth >= 0.0F && health < this.lastOwnerHealth - 0.01F
+            && now >= this.hurtReactionAfter) {
+            this.hurtReactionAfter = now + 400L;
+            if (health <= 6.0F) {
+                this.sayRaw(OWNER_LOW_HP_LINE);
+            } else {
+                this.sayRaw(OWNER_HURT_LINES[this.random.nextInt(OWNER_HURT_LINES.length)]);
+            }
+        }
+        this.lastOwnerHealth = health;
+
+        // Хозяйка легла спать.
+        boolean sleeping = player.isSleeping();
+        if (sleeping && !this.ownerWasSleeping) {
+            this.sayRaw(BED_LINE);
+        }
+        this.ownerWasSleeping = sleeping;
+
+        // «Встань на колени перед королевой!»
+        if (this.kneelDeadline >= 0L) {
+            if (player.isSneaking()) {
+                this.kneelDeadline = -1L;
+                this.sayRaw(SERVE_LINE);
+            } else if (now > this.kneelDeadline) {
+                this.kneelDeadline = -1L;
+                this.slap(player, now);
+            }
+        }
+
+        // Ревность к другим кошкам.
+        if (this.age % 12 == 0) {
+            this.checkCatLook(player, now);
+        }
+    }
+
+    private void checkCatLook(ServerPlayerEntity player, long now) {
+        if (now < this.catReactionAfter) {
+            return;
+        }
+        Vec3d look = player.getRotationVec(1.0F);
+        Vec3d eye = player.getEyePos();
+        Box area = player.getBoundingBox().expand(12.0);
+        for (CatEntity cat : this.getWorld().getEntitiesByClass(CatEntity.class, area, e -> true)) {
+            Vec3d to = cat.getEyePos().subtract(eye).normalize();
+            if (look.dotProduct(to) > 0.985 && player.canSee(cat)) {
+                this.catReactionAfter = now + 600L;
+                int pick = this.random.nextInt(CAT_LINES.length);
+                this.sayRaw(CAT_LINES[pick]);
+                if (pick == 1) {
+                    this.slap(player, now);
+                }
+                return;
+            }
+        }
+    }
+
+    /** Лёгкий шлепок (полсердечка). Если у хозяйки мало здоровья, не бьёт. */
+    private void slap(ServerPlayerEntity player, long now) {
+        this.swingHand(Hand.MAIN_HAND);
+        this.hurtReactionAfter = now + 400L;
+        if (player.getHealth() > 6.0F) {
+            player.damage(this.getDamageSources().mobAttack(this), 1.0F);
+        }
+    }
+
+    // ---------------------------------------------------------------- Случайные фразы
+
+    private long chatterDelay() {
+        return 12000L + this.random.nextInt(6001);
+    }
+
+    private void ambientChatter(long now) {
+        if (this.nextChatter < 0L) {
+            this.nextChatter = now + this.chatterDelay();
+            return;
+        }
+        if (now < this.nextChatter || now - this.lastTalkTime < 160L) {
+            return;
+        }
+        LivingEntity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity player)) {
+            return;
+        }
+        if (!player.isAlive()) {
+            return;
+        }
+
+        if (this.kneelDeadline < 0L && this.random.nextInt(8) == 0) {
+            this.kneelDeadline = now + 200L;
+            this.sayRaw("Встань на колени перед королевой!!");
+        } else {
+            String line = null;
+            if (this.random.nextInt(10) < 7) {
+                line = this.contextLine(player);
+            }
+            if (line == null) {
+                line = this.randomLine();
+            }
+            this.sayRaw(line);
+        }
+        this.nextChatter = now + this.chatterDelay();
+    }
+
+    private String contextLine(ServerPlayerEntity player) {
+        World world = this.getWorld();
+        ArrayList<String> options = new ArrayList<>();
+        if (world.isRaining() && world.isSkyVisible(this.getBlockPos())) {
+            options.add(RAIN_LINES[this.random.nextInt(RAIN_LINES.length)]);
+        }
+        String animal = this.animalLine();
+        if (animal != null) {
+            options.add(animal);
+        }
+        if (player.isTouchingWater()) {
+            options.add(WATER_LINE);
+        }
+        if (options.isEmpty()) {
+            return null;
+        }
+        return options.get(this.random.nextInt(options.size()));
+    }
+
+    /** Случайная фраза из большой кучи; последние 12 сказанных не повторяются. */
+    private String randomLine() {
+        World world = this.getWorld();
+        ArrayList<String> pool = new ArrayList<>();
+        Collections.addAll(pool, IDLE_LINES);
+        Collections.addAll(pool, MEME_LINES);
+        for (int i = 0; i < 3; i++) {
+            String old = IsidaTalk.pick(IsidaTalk.Topic.IDLE, this.random);
+            if (old != null && !pool.contains(old)) {
+                pool.add(old);
+            }
+        }
+        if (world.isDay() && world.isSkyVisible(this.getBlockPos())) {
+            pool.add(SUN_LINE);
+        }
+        if (this.isSitting()) {
+            pool.add(MEDITATE_LINE);
+        }
+
+        ArrayList<String> fresh = new ArrayList<>(pool);
+        fresh.removeAll(this.recentLines);
+        if (fresh.isEmpty()) {
+            fresh = pool;
+            this.recentLines.clear();
+        }
+        String line = fresh.get(this.random.nextInt(fresh.size()));
+        this.recentLines.add(line);
+        while (this.recentLines.size() > 12) {
+            this.recentLines.remove(0);
+        }
+        return line;
+    }
+
+    private String animalLine() {
+        Box area = this.getBoundingBox().expand(12.0);
+        String result = null;
+        for (AnimalEntity animal : this.getWorld().getEntitiesByClass(AnimalEntity.class, area,
+            a -> a instanceof CowEntity || a instanceof PigEntity || a instanceof SheepEntity
+                || a instanceof ChickenEntity || a instanceof RabbitEntity)) {
+            if (!this.canSee(animal)) {
+                continue;
+            }
+            if (animal instanceof SheepEntity) {
+                return SHEEP_LINE;
+            }
+            if (animal instanceof RabbitEntity) {
+                return RABBIT_LINE;
+            }
+            result = FOOD_LINES[this.random.nextInt(FOOD_LINES.length)];
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- Урон и смерть
 
     @Override
     public boolean damage(DamageSource source, float amount) {
@@ -234,13 +1012,15 @@ public class IsidaEntity extends TameableEntity {
             }
             if (!client) {
                 FoodComponent food = stack.getItem().getFoodComponent();
+                boolean fish = stack.isIn(ItemTags.FISHES);
                 int gain = food.getHunger() * 4;
                 int gainXp = 2;
-                if (stack.isIn(ItemTags.FISHES)) {
+                if (fish) {
                     gain += 10;
                     gainXp += 3;
                 }
                 this.hunger = Math.min(MAX_HUNGER, this.hunger + gain);
+                this.foodRequestTime = -1L;
                 this.heal(food.getHunger() / 2.0F);
                 if (!player.getAbilities().creativeMode) {
                     stack.decrement(1);
@@ -248,29 +1028,102 @@ public class IsidaEntity extends TameableEntity {
                 this.playSound(SoundEvents.ENTITY_GENERIC_EAT, 1.0F, 1.0F);
                 ((ServerWorld) this.getWorld()).spawnParticles(ParticleTypes.HEART,
                     this.getX(), this.getBodyY(0.8), this.getZ(), 4, 0.3, 0.3, 0.3, 0.02);
-                this.say(IsidaTalk.Topic.FED, true);
+
+                String line;
+                if (fish) {
+                    line = FISH_LINE;
+                } else if (this.hunger < 60) {
+                    line = NOT_ENOUGH_LINE;
+                } else if (this.random.nextInt(4) == 0) {
+                    line = SERVE_LINE;
+                } else {
+                    line = ENOUGH_LINE;
+                }
+                this.sayRaw(line);
                 this.addXp(gainXp);
             }
             return ActionResult.success(client);
         }
 
-        // Пустая рука: сесть/встать, а с Shift — статус.
+        // Пустая рука: погладить, а с Shift сесть/встать.
         if (stack.isEmpty() && hand == Hand.MAIN_HAND) {
             if (!client) {
                 if (player.isSneaking()) {
-                    this.sendStatus(player);
-                } else {
                     this.setSitting(!this.isSitting());
                     this.jumping = false;
                     this.navigation.stop();
                     this.setTarget(null);
                     this.say(this.isSitting() ? IsidaTalk.Topic.SIT : IsidaTalk.Topic.STAND, true);
+                } else {
+                    this.petMe();
                 }
             }
             return ActionResult.success(client);
         }
 
+        // Книга в руке: показать уровень и статус.
+        if (stack.isOf(Items.BOOK) && hand == Hand.MAIN_HAND) {
+            if (!client) {
+                this.sayRaw("Чего тебе? Не видишь, что королева занята ничегонеделанием?");
+                this.sendStatus(player);
+            }
+            return ActionResult.success(client);
+        }
+
+        // Любой другой предмет: Исида комментирует (предмет остаётся у игрока).
+        if (!stack.isEmpty() && hand == Hand.MAIN_HAND) {
+            if (!client) {
+                this.reactToItem(stack);
+            }
+            return ActionResult.success(client);
+        }
+
         return ActionResult.PASS;
+    }
+
+    private void petMe() {
+        long now = this.getWorld().getTime();
+        boolean firstAfterPause = now - this.lastPetTime > 200L;
+        this.petCount++;
+        this.lastPetTime = now;
+
+        this.playSound(SoundEvents.ENTITY_CAT_PURR, 1.0F, 1.0F);
+        if (this.getWorld() instanceof ServerWorld serverWorld) {
+            serverWorld.spawnParticles(ParticleTypes.HEART,
+                this.getX(), this.getBodyY(0.8), this.getZ(), 2, 0.3, 0.3, 0.3, 0.02);
+        }
+
+        if (this.petCount % 15 == 0) {
+            this.sayRaw("У тебя руки холодные. Погрей их о моё пузико.");
+        } else if (firstAfterPause) {
+            this.sayRaw("Погладить? ...Ну, можешь попробовать.");
+        } else if (this.petCount % 3 == 0) {
+            this.sayRaw("Ещё раз! Я не сказала, что хватит!");
+        }
+    }
+
+    private void reactToItem(ItemStack stack) {
+        String line;
+        if (stack.isOf(Items.DIAMOND) || stack.isOf(Items.EMERALD)) {
+            line = "Ого, блестяшка! Это мне? Нет? Ну ладно, полюбуюсь издалека.";
+        } else if (stack.isOf(Items.GOLD_INGOT)) {
+            line = "Золото! Корона у меня уже есть, но запасная не помешает.";
+        } else if (stack.isIn(ItemTags.FLOWERS)) {
+            line = "Цветочки! Ты такой милый. Есть я их не буду, но приятно.";
+        } else if (stack.isIn(ItemTags.SWORDS)) {
+            line = "Острая штука! Я не люблю острое. Только если по врагам.";
+        } else if (stack.isOf(Items.STICK)) {
+            line = "Палка! Классика. Можно и по зомби, и кошку подразнить.";
+        } else if (stack.isOf(Items.WATER_BUCKET)) {
+            line = "Убери! Убери немедленно! Я воды боюсь!";
+        } else if (stack.isOf(Items.FISHING_ROD)) {
+            line = "Удочка! Тут я полностью за. Рыбка, иди к маме!";
+        } else if (stack.isOf(Items.BONE)) {
+            line = "Кость? Я, вообще-то, кошка. Это к собакам.";
+        } else {
+            line = "Хм, " + stack.getName().getString() + "... Не знаю, что с этим делать, но выглядит интересно.";
+        }
+        this.sayRaw(line);
     }
 
     private void sendStatus(PlayerEntity player) {
@@ -319,7 +1172,7 @@ public class IsidaEntity extends TameableEntity {
     }
 
     private void applyLevel() {
-        this.setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 10.0 + 30.0 * (this.level - 1)/(MAX_LEVEL - 1));
+        this.setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 10.0 + 30.0 * (this.level - 1) / (MAX_LEVEL - 1));
         this.setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 1.0 + 0.5 * (this.level - 1));
         this.setAttribute(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30 + 0.004 * (this.level - 1));
         this.setCustomName(Text.literal("Исида [" + this.level + "]"));
@@ -381,6 +1234,22 @@ public class IsidaEntity extends TameableEntity {
         if (args.length > 0) {
             line = String.format(line, args);
         }
+        player.sendMessage(
+            Text.literal("<Исида> ").formatted(Formatting.GOLD, Formatting.BOLD)
+                .append(Text.literal(line).formatted(Formatting.YELLOW)),
+            false);
+    }
+
+    /** Сказать свою фразу напрямую, без списка IsidaTalk. */
+    public void sayRaw(String line) {
+        if (this.getWorld().isClient) {
+            return;
+        }
+        LivingEntity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity player)) {
+            return;
+        }
+        this.lastTalkTime = this.getWorld().getTime();
         player.sendMessage(
             Text.literal("<Исида> ").formatted(Formatting.GOLD, Formatting.BOLD)
                 .append(Text.literal(line).formatted(Formatting.YELLOW)),
