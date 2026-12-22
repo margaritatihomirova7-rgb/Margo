@@ -36,6 +36,7 @@ public class IsidaMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        IsidaNetworking.register();
         FabricDefaultAttributeRegistry.register(ISIDA, IsidaEntity.createIsidaAttributes());
 
         // Исида появляется вместе с игроком (при первом входе в мир),
