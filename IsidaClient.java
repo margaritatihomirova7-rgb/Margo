@@ -12,6 +12,7 @@ public class IsidaClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        IsidaMenuScreen.registerReceiver();
         EntityModelLayerRegistry.registerModelLayer(IsidaModel.LAYER, IsidaModel::getTexturedModelData);
         EntityRendererRegistry.register(IsidaMod.ISIDA, IsidaRenderer::new);
     }
