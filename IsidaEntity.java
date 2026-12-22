@@ -65,9 +65,9 @@ public class IsidaEntity extends TameableEntity {
 
     public static DefaultAttributeContainer.Builder createIsidaAttributes() {
         return MobEntity.createMobAttributes()
-            .add(EntityAttributes.GENERIC_MAX_HEALTH, 20.0)
+            .add(EntityAttributes.GENERIC_MAX_HEALTH, 10.0)
             .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30)
-            .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 3.0)
+            .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 1.0)
             .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 32.0);
     }
 
@@ -319,8 +319,8 @@ public class IsidaEntity extends TameableEntity {
     }
 
     private void applyLevel() {
-        this.setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 20.0 + 2.0 * (this.level - 1));
-        this.setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 3.0 + 0.5 * (this.level - 1));
+        this.setAttribute(EntityAttributes.GENERIC_MAX_HEALTH, 10.0 + 30.0 * (this.level - 1)/(MAX_LEVEL - 1));
+        this.setAttribute(EntityAttributes.GENERIC_ATTACK_DAMAGE, 1.0 + 0.5 * (this.level - 1));
         this.setAttribute(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30 + 0.004 * (this.level - 1));
         this.setCustomName(Text.literal("Исида [" + this.level + "]"));
     }
