@@ -274,7 +274,9 @@ public class IsidaEntity extends TameableEntity {
             .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 1.0)
             .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 32.0);
     }
-
+    public int getIsidaLevel() { return this.level; }
+    public int getIsidaXp() { return this.xp; }
+    public int getIsidaHunger() { return this.hunger; }
     // ---------------------------------------------------------------- AI
 
     @Override
