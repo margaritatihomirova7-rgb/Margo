@@ -1,38 +1,42 @@
 package com.isida.client;
 
-import com.isida.IsidaEntity;
 import com.isida.IsidaNetworking;
+import com.isida.IsidaScreenHandler;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.client.gui.screen.ingame.HandledScreens;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.PacketByteBuf;
+import net.minecraft.screen.slot.Slot;
 import net.minecraft.text.Text;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Окно меню Исиды по центру экрана: портрет, полоски состояния и кнопки команд.
+ * Окно Исиды по центру экрана: портрет, полоски состояния, кнопки команд,
+ * слоты брони и руки, вещи Исиды и твой инвентарь.
  */
 @Environment(EnvType.CLIENT)
-public class IsidaMenuScreen extends Screen {
-
-    private static final int W = 250;
-    private static final int H = 178;
+public class IsidaMenuScreen extends HandledScreen<IsidaScreenHandler> {
 
     private static final int GOLD = 0xFFD4A82E;
     private static final int GOLD_DARK = 0xFF5A3A12;
     private static final int BACKGROUND = 0xF01E1626;
     private static final int INSET = 0xFF140E1A;
+
+    private static final String[] GEAR_NAMES = {"Шлем", "Нагрудник", "Поножи", "Ботинки", "Предмет в руке"};
 
     private static class Icon {
         final ItemStack stack;
@@ -46,147 +50,134 @@ public class IsidaMenuScreen extends Screen {
         }
     }
 
-    private final IsidaEntity isida;
-    private final int level;
-    private final int xp;
-    private final int xpNeeded;
-    private final int hunger;
-    private final boolean sitting;
-
     private final List<Icon> icons = new ArrayList<>();
-    private int left;
-    private int top;
 
-    public IsidaMenuScreen(IsidaEntity isida, int level, int xp, int xpNeeded, int hunger, boolean sitting) {
-        super(Text.literal("Исида"));
-        this.isida = isida;
-        this.level = level;
-        this.xp = xp;
-        this.xpNeeded = xpNeeded;
-        this.hunger = hunger;
-        this.sitting = sitting;
+    public IsidaMenuScreen(IsidaScreenHandler handler, PlayerInventory inventory, Text title) {
+        super(handler, inventory, title);
+        this.backgroundWidth = 256;
+        this.backgroundHeight = 238;
     }
 
-    /** Вызывается из IsidaClient: ждём от сервера сигнал «открой меню». */
+    /** Вызывается из IsidaClient: связывает тип окна с этим экраном. */
     public static void registerReceiver() {
-        ClientPlayNetworking.registerGlobalReceiver(IsidaNetworking.OPEN_MENU,
-            (client, handler, buf, responseSender) -> {
-                int entityId = buf.readVarInt();
-                int level = buf.readVarInt();
-                int xp = buf.readVarInt();
-                int xpNeeded = buf.readVarInt();
-                int hunger = buf.readVarInt();
-                boolean sitting = buf.readBoolean();
-                client.execute(() -> {
-                    if (client.world == null) {
-                        return;
-                    }
-                    Entity entity = client.world.getEntityById(entityId);
-                    if (entity instanceof IsidaEntity) {
-                        client.setScreen(new IsidaMenuScreen(
-                            (IsidaEntity) entity, level, xp, xpNeeded, hunger, sitting));
-                    }
-                });
-            });
+        HandledScreens.register(IsidaScreenHandler.TYPE, IsidaMenuScreen::new);
     }
 
     @Override
     protected void init() {
+        super.init();
         this.icons.clear();
-        this.left = (this.width - W) / 2;
-        this.top = (this.height - H) / 2;
 
-        int x = this.left + 118;
-        int w = 122;
-        int y = this.top + 26;
-        int step = 24;
-
-        addAction(x, y, w, sitting ? "Встать" : "Сесть",
-            sitting ? "Исида встанет и пойдёт за тобой." : "Исида сядет и будет ждать на месте.",
+        int bx = this.x + 108;
+        int by = this.y + 17;
+        this.addAction(bx, by,
+            this.handler.sitting ? "Встать" : "Сесть",
+            this.handler.sitting ? "Исида встанет и пойдёт за тобой." : "Исида сядет и будет ждать на месте.",
             new ItemStack(Items.RED_BED), IsidaNetworking.ACTION_TOGGLE_SIT, true, true);
-        addAction(x, y + step, w, "Погладить", "Мурр. Иногда за это даже дают опыт.",
+        this.addAction(bx + 24, by, "Погладить", "Мурр. Иногда за это даже дают опыт.",
             new ItemStack(Items.PINK_TULIP), IsidaNetworking.ACTION_PET, true, false);
-        addAction(x, y + step * 2, w, "Порыбачить", "Скоро: Исида ещё учится.",
+        this.addAction(bx + 48, by, "Порыбачить", "Скоро: Исида ещё учится.",
             new ItemStack(Items.FISHING_ROD), 2, false, true);
-        addAction(x, y + step * 3, w, "Рубить дерево", "Скоро: Исида ещё учится.",
+        this.addAction(bx + 72, by, "Рубить дерево", "Скоро: Исида ещё учится.",
             new ItemStack(Items.IRON_AXE), 3, false, true);
-        addAction(x, y + step * 4, w, "Копать", "Скоро: Исида ещё учится.",
+        this.addAction(bx + 96, by, "Копать", "Скоро: Исида ещё учится.",
             new ItemStack(Items.IRON_PICKAXE), 4, false, true);
-
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> this.close())
-            .dimensions(x, this.top + 152, w, 20).build());
     }
 
-    private void addAction(int x, int y, int w, String label, String tip, ItemStack icon,
+    private void addAction(int x, int y, String name, String tip, ItemStack icon,
                            int action, boolean enabled, boolean closeAfter) {
-        ButtonWidget button = ButtonWidget.builder(Text.literal(label), b -> {
-                send(action);
+        ButtonWidget button = ButtonWidget.builder(Text.empty(), b -> {
+                this.send(action);
                 if (closeAfter) {
                     this.close();
                 }
             })
-            .dimensions(x, y, w, 20)
-            .tooltip(Tooltip.of(Text.literal(tip)))
+            .dimensions(x, y, 20, 20)
+            .tooltip(Tooltip.of(Text.literal(name + ": " + tip)))
             .build();
         button.active = enabled;
         this.addDrawableChild(button);
-        this.icons.add(new Icon(icon, x + 4, y + 2));
+        this.icons.add(new Icon(icon, x + 2, y + 2));
     }
 
     private void send(int action) {
         PacketByteBuf buf = PacketByteBufs.create();
-        buf.writeVarInt(this.isida.getId());
+        buf.writeVarInt(this.handler.entityId);
         buf.writeVarInt(action);
         ClientPlayNetworking.send(IsidaNetworking.ACTION, buf);
     }
 
     @Override
     public boolean shouldPause() {
-        // Важно: в одиночной игре пауза остановила бы сервер, и команды не дошли бы.
+        // В одиночной игре пауза остановила бы сервер, и команды не дошли бы.
         return false;
     }
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         this.renderBackground(context);
-
-        // Рамка и фон окна.
-        context.fill(left - 2, top - 2, left + W + 2, top + H + 2, GOLD);
-        context.fill(left - 1, top - 1, left + W + 1, top + H + 1, GOLD_DARK);
-        context.fill(left, top, left + W, top + H, BACKGROUND);
-
-        context.drawCenteredTextWithShadow(this.textRenderer,
-            Text.literal("Королева Исида [" + level + "]"), left + W / 2, top + 8, GOLD);
-
-        // Рамка для портрета.
-        context.fill(left + 9, top + 23, left + 105, top + 121, GOLD_DARK);
-        context.fill(left + 10, top + 24, left + 104, top + 120, INSET);
-
         super.render(context, mouseX, mouseY, delta);
-
         for (Icon icon : this.icons) {
             context.drawItem(icon.stack, icon.x, icon.y);
         }
+        this.drawMouseoverTooltip(context, mouseX, mouseY);
+    }
 
-        // 3D-портрет: Исида смотрит за курсором.
-        int px = left + 57;
-        int py = top + 112;
-        InventoryScreen.drawEntity(context, px, py, 42,
-            (float) px - mouseX, (float) (py - 50) - mouseY, this.isida);
+    @Override
+    protected void drawBackground(DrawContext context, float delta, int mouseX, int mouseY) {
+        int left = this.x;
+        int top = this.y;
+        int w = this.backgroundWidth;
+        int h = this.backgroundHeight;
+
+        // Рамка и фон окна.
+        context.fill(left - 2, top - 2, left + w + 2, top + h + 2, GOLD);
+        context.fill(left - 1, top - 1, left + w + 1, top + h + 1, GOLD_DARK);
+        context.fill(left, top, left + w, top + h, BACKGROUND);
+
+        context.drawCenteredTextWithShadow(this.textRenderer,
+            Text.literal("Королева Исида [" + this.handler.level + "]"), left + w / 2, top + 6, GOLD);
+
+        // Рамка для портрета и сам портрет: Исида смотрит за курсором.
+        context.fill(left + 29, top + 17, left + 101, top + 109, GOLD_DARK);
+        context.fill(left + 30, top + 18, left + 100, top + 108, INSET);
+        Entity entity = this.client != null && this.client.world != null
+            ? this.client.world.getEntityById(this.handler.entityId) : null;
+        float health = 0.0F;
+        float maxHealth = 1.0F;
+        if (entity instanceof LivingEntity) {
+            LivingEntity living = (LivingEntity) entity;
+            health = living.getHealth();
+            maxHealth = living.getMaxHealth();
+            int px = left + 65;
+            int py = top + 102;
+            InventoryScreen.drawEntity(context, px, py, 38,
+                (float) px - mouseX, (float) (py - 50) - mouseY, living);
+        }
 
         // Полоски состояния.
-        float health = this.isida.getHealth();
-        float maxHealth = this.isida.getMaxHealth();
-        drawBar(context, left + 10, top + 126, 94, 12, health / maxHealth, 0xFFC03030,
+        int bx = left + 108;
+        this.drawBar(context, bx, top + 46, 136, 10, health / maxHealth, 0xFFC03030,
             "Здоровье " + Math.round(health) + "/" + Math.round(maxHealth));
-        drawBar(context, left + 10, top + 141, 94, 12, hunger / (float) IsidaEntity.MAX_HUNGER, 0xFFD98A24,
-            "Сытость " + hunger + "/" + IsidaEntity.MAX_HUNGER);
-        if (level >= IsidaEntity.MAX_LEVEL) {
-            drawBar(context, left + 10, top + 156, 94, 12, 1.0F, 0xFF4FA64F, "Макс. уровень");
+        this.drawBar(context, bx, top + 58, 136, 10, this.handler.hunger / 100.0F, 0xFFD98A24,
+            "Сытость " + this.handler.hunger + "/100");
+        if (this.handler.level >= 20) {
+            this.drawBar(context, bx, top + 70, 136, 10, 1.0F, 0xFF4FA64F, "Макс. уровень");
         } else {
-            drawBar(context, left + 10, top + 156, 94, 12, xp / (float) xpNeeded, 0xFF4FA64F,
-                "Опыт " + xp + "/" + xpNeeded);
+            this.drawBar(context, bx, top + 70, 136, 10,
+                this.handler.xp / (float) this.handler.xpNeeded, 0xFF4FA64F,
+                "Опыт " + this.handler.xp + "/" + this.handler.xpNeeded);
         }
+
+        // Подложки под слоты.
+        for (Slot slot : this.handler.slots) {
+            int sx = left + slot.x - 1;
+            int sy = top + slot.y - 1;
+            context.fill(sx, sy, sx + 18, sy + 18, GOLD_DARK);
+            context.fill(sx + 1, sy + 1, sx + 17, sy + 17, INSET);
+        }
+
+        context.drawTextWithShadow(this.textRenderer, "Твой инвентарь", left + 47, top + 146, 0xFFAAAAAA);
     }
 
     private void drawBar(DrawContext context, int x, int y, int w, int h, float fraction, int color, String text) {
@@ -194,6 +185,23 @@ public class IsidaMenuScreen extends Screen {
         context.fill(x, y, x + w, y + h, 0xFF3A3040);
         int filled = (int) (w * Math.max(0.0F, Math.min(1.0F, fraction)));
         context.fill(x, y, x + filled, y + h, color);
-        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(text), x + w / 2, y + 2, 0xFFFFFF);
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(text), x + w / 2, y + 1, 0xFFFFFF);
+    }
+
+    @Override
+    protected void drawForeground(DrawContext context, int mouseX, int mouseY) {
+        // Стандартные подписи не нужны: всё нарисовано в drawBackground.
+    }
+
+    @Override
+    protected void drawMouseoverTooltip(DrawContext context, int x, int y) {
+        // Над пустым слотом снаряжения показываем, что туда класть.
+        if (this.focusedSlot != null && !this.focusedSlot.hasStack()
+            && this.focusedSlot.id >= 0 && this.focusedSlot.id < GEAR_NAMES.length
+            && this.handler.getCursorStack().isEmpty()) {
+            context.drawTooltip(this.textRenderer, Text.literal(GEAR_NAMES[this.focusedSlot.id]), x, y);
+            return;
+        }
+        super.drawMouseoverTooltip(context, x, y);
     }
 }
