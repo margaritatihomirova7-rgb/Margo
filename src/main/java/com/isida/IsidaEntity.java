@@ -1,5 +1,7 @@
 package com.isida;
 
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.AbstractBannerBlock;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.BlockState;
@@ -14,17 +16,10 @@ import net.minecraft.block.TorchBlock;
 import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.ai.goal.ActiveTargetGoal;
-import net.minecraft.entity.ai.goal.AttackWithOwnerGoal;
 import net.minecraft.entity.ai.goal.Goal;
-import net.minecraft.entity.ai.goal.LookAroundGoal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
-import net.minecraft.entity.ai.goal.MeleeAttackGoal;
-import net.minecraft.entity.ai.goal.RevengeGoal;
 import net.minecraft.entity.ai.goal.SitGoal;
 import net.minecraft.entity.ai.goal.SwimGoal;
-import net.minecraft.entity.ai.goal.TrackOwnerAttackerGoal;
-import net.minecraft.entity.ai.goal.WanderAroundFarGoal;
 import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttribute;
@@ -35,6 +30,7 @@ import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.mob.CreeperEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.mob.PhantomEntity;
 import net.minecraft.entity.mob.WardenEntity;
 import net.minecraft.entity.passive.AnimalEntity;
@@ -52,6 +48,7 @@ import net.minecraft.item.FoodComponent;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.network.PacketByteBuf;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.registry.tag.StructureTags;
@@ -229,6 +226,19 @@ public class IsidaEntity extends TameableEntity {
         "Что это за странные развалины? Хочу посмотреть поближе, только ты иди первая."
     };
 
+    private static final String[] SCARED_LINES = {
+        "М-монстр! Я не боюсь, я стратегически прячусь за тобой! Защищай королеву!",
+        "Не смей отходить! Эта тварь слишком близко!",
+        "Ааа! Убери его! Это приказ!",
+        "Я не прячусь. Я тактически присела. За тобой."
+    };
+
+    private static final String[] WET_LINES = {
+        "Фу! Вода! Моя шёрстка!",
+        "Мокро! Кто разрешил воде ко мне прикасаться?!",
+        "Ненавижу воду. Но ладно, ради тебя... терплю."
+    };
+
     // ---------------------------------------------------------------- Состояние
 
     private int level = 1;
@@ -251,6 +261,8 @@ public class IsidaEntity extends TameableEntity {
     private long foodRequestTime = -1L;
     private int petCount = 0;
     private long lastPetTime = -1000L;
+    private long lastWetTalk = -10000L;
+    private long scaredLineAfter = 0L;
 
     private boolean crouching = false;
     private long fearUntil = -1L;
@@ -272,7 +284,19 @@ public class IsidaEntity extends TameableEntity {
             .add(EntityAttributes.GENERIC_MAX_HEALTH, 10.0)
             .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30)
             .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 1.0)
-            .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 32.0);
+            .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 64.0);
+    }
+
+    public int getIsidaLevel() {
+        return this.level;
+    }
+
+    public int getIsidaXp() {
+        return this.xp;
+    }
+
+    public int getIsidaHunger() {
+        return this.hunger;
     }
 
     // ---------------------------------------------------------------- AI
@@ -280,18 +304,17 @@ public class IsidaEntity extends TameableEntity {
     @Override
     protected void initGoals() {
         this.goalSelector.add(1, new SwimGoal(this));
+        // Монстров боится: убегает и прячется за хозяйкой. Сама не дерётся.
+        this.goalSelector.add(1, new FearOfMonstersGoal(this, 1.4));
         this.goalSelector.add(2, new SitGoal(this));
-        this.goalSelector.add(3, new MeleeAttackGoal(this, 1.2, true));
-        this.goalSelector.add(4, new CarefulFollowGoal(this, 1.1));
-        this.goalSelector.add(5, new WanderAroundFarGoal(this, 0.8));
-        this.goalSelector.add(6, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
-        this.goalSelector.add(7, new LookAroundGoal(this));
-
-        this.targetSelector.add(1, new TrackOwnerAttackerGoal(this));
-        this.targetSelector.add(2, new AttackWithOwnerGoal(this));
-        this.targetSelector.add(3, new RevengeGoal(this));
-        this.targetSelector.add(4, new ActiveTargetGoal<>(this, HostileEntity.class, 10, true, false,
-            target -> !(target instanceof CreeperEntity)));
+        // Идёт за хозяйкой пешком, без телепорта.
+        this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
+        // Случайных прогулок и случайных поворотов головы нет:
+        // смотрит только на игроков, жителей, животных и монстров.
+        this.goalSelector.add(5, new LookAtEntityGoal(this, PlayerEntity.class, 10.0F));
+        this.goalSelector.add(6, new LookAtEntityGoal(this, VillagerEntity.class, 10.0F));
+        this.goalSelector.add(6, new LookAtEntityGoal(this, AnimalEntity.class, 10.0F));
+        this.goalSelector.add(7, new LookAtEntityGoal(this, HostileEntity.class, 10.0F));
     }
 
     /**
@@ -316,7 +339,10 @@ public class IsidaEntity extends TameableEntity {
             if (o == null || o.isSpectator() || this.isida.isSitting()) {
                 return false;
             }
-            if (this.isida.squaredDistanceTo(o) < 64.0) {
+            if (o.getWorld() != this.isida.getWorld()) {
+                return false;
+            }
+            if (this.isida.squaredDistanceTo(o) < 25.0) {
                 return false;
             }
             this.owner = o;
@@ -326,6 +352,9 @@ public class IsidaEntity extends TameableEntity {
         @Override
         public boolean shouldContinue() {
             if (this.owner == null || !this.owner.isAlive() || this.isida.isSitting()) {
+                return false;
+            }
+            if (this.owner.getWorld() != this.isida.getWorld()) {
                 return false;
             }
             return this.isida.squaredDistanceTo(this.owner) > 6.25;
@@ -367,15 +396,134 @@ public class IsidaEntity extends TameableEntity {
         }
     }
 
-    @Override
-    public boolean canAttackWithOwner(LivingEntity target, LivingEntity owner) {
-        if (target instanceof CreeperEntity || target instanceof IsidaEntity) {
-            return false;
+    /**
+     * Боится монстров: убегает и встаёт за спину хозяйки
+     * (с противоположной от монстра стороны).
+     */
+    static class FearOfMonstersGoal extends Goal {
+        private static final double SCARE_RANGE = 12.0;
+        private static final double MAX_OWNER_DISTANCE_SQ = 30.0 * 30.0;
+
+        private final IsidaEntity isida;
+        private final double speed;
+        private LivingEntity owner;
+        private LivingEntity threat;
+        private int searchDelay = 0;
+        private int recalc = 0;
+        private int calmTicks = 0;
+
+        FearOfMonstersGoal(IsidaEntity isida, double speed) {
+            this.isida = isida;
+            this.speed = speed;
+            this.setControls(EnumSet.of(Goal.Control.MOVE));
         }
-        if (target instanceof TameableEntity pet) {
-            return !pet.isTamed() || pet.getOwner() != owner;
+
+        private LivingEntity findThreat() {
+            Box box = this.isida.getBoundingBox().expand(SCARE_RANGE);
+            java.util.List<LivingEntity> found = this.isida.getWorld().getEntitiesByClass(
+                LivingEntity.class, box, e -> e instanceof Monster && e.isAlive() && !e.isSpectator());
+            LivingEntity best = null;
+            double bestDistance = Double.MAX_VALUE;
+            for (LivingEntity e : found) {
+                double d = this.isida.squaredDistanceTo(e);
+                if (d < bestDistance) {
+                    bestDistance = d;
+                    best = e;
+                }
+            }
+            return best;
         }
-        return true;
+
+        @Override
+        public boolean canStart() {
+            if (--this.searchDelay > 0) {
+                return false;
+            }
+            this.searchDelay = 5;
+
+            LivingEntity o = this.isida.getOwner();
+            if (o == null || !o.isAlive() || o.isSpectator() || o.getWorld() != this.isida.getWorld()) {
+                return false;
+            }
+            if (this.isida.squaredDistanceTo(o) > MAX_OWNER_DISTANCE_SQ) {
+                return false;
+            }
+            LivingEntity t = this.findThreat();
+            if (t == null) {
+                return false;
+            }
+            this.owner = o;
+            this.threat = t;
+            return true;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return this.owner != null
+                && this.owner.isAlive()
+                && this.owner.getWorld() == this.isida.getWorld()
+                && this.isida.squaredDistanceTo(this.owner) <= MAX_OWNER_DISTANCE_SQ
+                && this.calmTicks < 40;
+        }
+
+        @Override
+        public void start() {
+            this.recalc = 0;
+            this.calmTicks = 0;
+            long now = this.isida.getWorld().getTime();
+            if (now >= this.isida.scaredLineAfter) {
+                this.isida.scaredLineAfter = now + 400L;
+                this.isida.sayRaw(SCARED_LINES[this.isida.getRandom().nextInt(SCARED_LINES.length)]);
+            }
+        }
+
+        @Override
+        public void stop() {
+            this.owner = null;
+            this.threat = null;
+            this.isida.getNavigation().stop();
+        }
+
+        @Override
+        public void tick() {
+            if (--this.recalc <= 0) {
+                this.recalc = 5;
+                LivingEntity t = this.findThreat();
+                if (t != null) {
+                    this.threat = t;
+                    this.calmTicks = 0;
+                } else {
+                    this.calmTicks += 5;
+                }
+            }
+            if (this.threat == null || this.owner == null) {
+                return;
+            }
+
+            this.isida.getLookControl().lookAt(this.threat, 30.0F, 30.0F);
+
+            // Точка укрытия: за спиной хозяйки, на линии «монстр -> хозяйка» и дальше.
+            Vec3d ownerPos = this.owner.getPos();
+            Vec3d threatPos = this.threat.getPos();
+            double dx = ownerPos.x - threatPos.x;
+            double dz = ownerPos.z - threatPos.z;
+            double length = Math.sqrt(dx * dx + dz * dz);
+            if (length < 0.001) {
+                dx = 1.0;
+                dz = 0.0;
+                length = 1.0;
+            }
+            double coverX = ownerPos.x + dx / length * 1.6;
+            double coverZ = ownerPos.z + dz / length * 1.6;
+
+            double toCoverX = coverX - this.isida.getX();
+            double toCoverZ = coverZ - this.isida.getZ();
+            if (toCoverX * toCoverX + toCoverZ * toCoverZ < 1.0) {
+                this.isida.getNavigation().stop();
+            } else if (this.recalc == 5 || this.isida.getNavigation().isIdle()) {
+                this.isida.getNavigation().startMovingTo(coverX, ownerPos.y, coverZ, this.speed);
+            }
+        }
     }
 
     @Override
@@ -435,9 +583,15 @@ public class IsidaEntity extends TameableEntity {
             this.setPose(EntityPose.CROUCHING);
         }
 
-        // Враждебные мобы видят в ней игрока, а криперы её боятся.
+        // Криперы её боятся и убегают.
         if (t % 20 == 0) {
             this.aggroNearbyMobs();
+        }
+
+        // Мокрая: жалуется (не чаще раза в 30 секунд).
+        if (t % 20 == 10 && this.isTouchingWater() && now - this.lastWetTalk > 600L) {
+            this.lastWetTalk = now;
+            this.sayRaw(WET_LINES[this.random.nextInt(WET_LINES.length)]);
         }
 
         // Следит за хозяйкой: встреча, урон, смерть, коты, сон.
@@ -508,8 +662,6 @@ public class IsidaEntity extends TameableEntity {
         for (HostileEntity mob : this.getWorld().getEntitiesByClass(HostileEntity.class, area, e -> true)) {
             if (mob instanceof CreeperEntity creeper) {
                 this.scareCreeper(creeper);
-            } else if (mob.getTarget() == null && mob.canSee(this)) {
-                mob.setTarget(this);
             }
         }
     }
@@ -760,7 +912,8 @@ public class IsidaEntity extends TameableEntity {
         }
 
         // Встреча после разлуки (или заход в игру).
-        double distSq = this.squaredDistanceTo(player);
+        boolean sameWorld = player.getWorld() == this.getWorld();
+        double distSq = sameWorld ? this.squaredDistanceTo(player) : Double.MAX_VALUE;
         if (distSq < 256.0) {
             if (this.lastSeenOwner < 0L || now - this.lastSeenOwner > 6000L) {
                 this.sayRaw(GREET_LINES[this.random.nextInt(GREET_LINES.length)]);
@@ -768,13 +921,13 @@ public class IsidaEntity extends TameableEntity {
             this.lastSeenOwner = now;
         }
 
-        // Ушла далеко, пока Исида сидит.
-        if (this.isSitting() && distSq > 256.0) {
+        // Хозяйка ушла далеко (или в другое измерение): возмущается один раз. Всегда.
+        if (distSq > 196.0) {
             if (!this.leaveWarned) {
                 this.leaveWarned = true;
                 this.sayRaw(LEAVE_LINES[this.random.nextInt(LEAVE_LINES.length)]);
             }
-        } else if (distSq <= 256.0) {
+        } else if (distSq <= 100.0) {
             this.leaveWarned = false;
         }
 
@@ -1045,7 +1198,7 @@ public class IsidaEntity extends TameableEntity {
             return ActionResult.success(client);
         }
 
-        // Пустая рука: погладить, а с Shift сесть/встать.
+        // Пустая рука: меню по центру экрана, а с Shift сесть/встать.
         if (stack.isEmpty() && hand == Hand.MAIN_HAND) {
             if (!client) {
                 if (player.isSneaking()) {
@@ -1054,8 +1207,8 @@ public class IsidaEntity extends TameableEntity {
                     this.navigation.stop();
                     this.setTarget(null);
                     this.say(this.isSitting() ? IsidaTalk.Topic.SIT : IsidaTalk.Topic.STAND, true);
-                } else {
-                    this.petMe();
+                } else if (player instanceof ServerPlayerEntity serverPlayer) {
+                    this.openMenu(serverPlayer);
                 }
             }
             return ActionResult.success(client);
@@ -1079,6 +1232,18 @@ public class IsidaEntity extends TameableEntity {
         }
 
         return ActionResult.PASS;
+    }
+
+    /** Просит игрока открыть окно меню Исиды (оно рисуется на стороне игрока). */
+    private void openMenu(ServerPlayerEntity player) {
+        PacketByteBuf buf = PacketByteBufs.create();
+        buf.writeVarInt(this.getId());
+        buf.writeVarInt(this.level);
+        buf.writeVarInt(this.xp);
+        buf.writeVarInt(xpNeeded(this.level));
+        buf.writeVarInt(this.hunger);
+        buf.writeBoolean(this.isSitting());
+        ServerPlayNetworking.send(player, IsidaNetworking.OPEN_MENU, buf);
     }
 
     private void petMe() {
