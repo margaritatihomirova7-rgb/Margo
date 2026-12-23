@@ -47,7 +47,10 @@ import java.util.UUID;
  * Голодает, получает урон, растёт в уровнях, разговаривает в чате.
  */
 public class IsidaEntity extends TameableEntity {
-
+    public int getIsidaLevel() { return this.level; }
+    public int getIsidaXp() { return this.xp; }
+    public int getIsidaHunger() { return this.hunger; }
+    
     public static final int MAX_HUNGER = 100;
     public static final int MAX_LEVEL = 20;
 
