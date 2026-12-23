@@ -1,5 +1,15 @@
 package com.isida;
 
+import net.fabricmc.fabric.api.screenhandler.v1.ExtendedScreenHandlerFactory;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.inventory.SimpleInventory;
+import net.minecraft.item.ArmorItem;
+import net.minecraft.item.FishingRodItem;
+import net.minecraft.item.ToolItem;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.screen.ScreenHandler;
+import net.minecraft.util.ItemScatterer;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.AbstractBannerBlock;
@@ -263,6 +273,8 @@ public class IsidaEntity extends TameableEntity {
     private long lastPetTime = -1000L;
     private long lastWetTalk = -10000L;
     private long scaredLineAfter = 0L;
+     /** Вещи Исиды (15 ячеек). Броня и предмет в руке хранятся как снаряжение. */
+    private final SimpleInventory inventory = new SimpleInventory(15);
 
     private boolean crouching = false;
     private long fearUntil = -1L;
@@ -276,6 +288,10 @@ public class IsidaEntity extends TameableEntity {
         this.setPersistent();
         this.setCustomNameVisible(true);
         this.setPathfindingPenalty(PathNodeType.WATER, -1.0F);
+                // Снаряжение (броня и предмет в руке) гарантированно выпадает, если Исида погибнет.
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            this.setEquipmentDropChance(slot, 2.0F);
+        }
         this.applyLevel();
     }
 
@@ -297,6 +313,14 @@ public class IsidaEntity extends TameableEntity {
 
     public int getIsidaHunger() {
         return this.hunger;
+    }
+    
+    public int getIsidaXpNeeded() {
+        return xpNeeded(this.level);
+    }
+
+    public SimpleInventory getIsidaInventory() {
+        return this.inventory;
     }
 
     // ---------------------------------------------------------------- AI
@@ -392,6 +416,7 @@ public class IsidaEntity extends TameableEntity {
             }
 
             this.isida.setPathfindingPenalty(PathNodeType.WATER, allowWater ? 0.0F : -1.0F);
+            
             this.isida.getNavigation().startMovingTo(this.owner, this.speed);
         }
     }
@@ -1125,6 +1150,10 @@ public class IsidaEntity extends TameableEntity {
 
     @Override
     public void onDeath(DamageSource damageSource) {
+                if (this.getWorld().isClient || this.getServer() == null) {
+            return;
+        }
+                ItemScatterer.spawn(this.getWorld(), this.getBlockPos(), this.inventory);
         super.onDeath(damageSource);
         if (this.getWorld().isClient || this.getServer() == null) {
             return;
@@ -1213,7 +1242,15 @@ public class IsidaEntity extends TameableEntity {
             }
             return ActionResult.success(client);
         }
-
+        
+        // Броня или инструмент в руке: Исида надевает / берёт в руку.
+        if (!stack.isEmpty() && hand == Hand.MAIN_HAND && this.isGear(stack)) {
+            if (!client) {
+                this.equipFromPlayer(player, stack);
+            }
+            return ActionResult.success(client);
+        }
+        
         // Книга в руке: показать уровень и статус.
         if (stack.isOf(Items.BOOK) && hand == Hand.MAIN_HAND) {
             if (!client) {
@@ -1234,16 +1271,57 @@ public class IsidaEntity extends TameableEntity {
         return ActionResult.PASS;
     }
 
-    /** Просит игрока открыть окно меню Исиды (оно рисуется на стороне игрока). */
+        /** Открывает окно Исиды: слоты, инвентарь и кнопки (рисуются на стороне игрока). */
     private void openMenu(ServerPlayerEntity player) {
-        PacketByteBuf buf = PacketByteBufs.create();
-        buf.writeVarInt(this.getId());
-        buf.writeVarInt(this.level);
-        buf.writeVarInt(this.xp);
-        buf.writeVarInt(xpNeeded(this.level));
-        buf.writeVarInt(this.hunger);
-        buf.writeBoolean(this.isSitting());
-        ServerPlayNetworking.send(player, IsidaNetworking.OPEN_MENU, buf);
+        final IsidaEntity self = this;
+        player.openHandledScreen(new ExtendedScreenHandlerFactory() {
+            @Override
+            public void writeScreenOpeningData(ServerPlayerEntity opener, PacketByteBuf buf) {
+                buf.writeVarInt(self.getId());
+                buf.writeVarInt(self.level);
+                buf.writeVarInt(self.xp);
+                buf.writeVarInt(xpNeeded(self.level));
+                buf.writeVarInt(self.hunger);
+                buf.writeBoolean(self.isSitting());
+            }
+
+            @Override
+            public Text getDisplayName() {
+                return Text.literal("Исида");
+            }
+
+            @Override
+            public ScreenHandler createMenu(int syncId, PlayerInventory inventory, PlayerEntity opener) {
+                return new IsidaScreenHandler(syncId, inventory, self);
+            }
+        });
+    }
+
+    private boolean isGear(ItemStack stack) {
+        return stack.getItem() instanceof ArmorItem
+            || stack.getItem() instanceof ToolItem
+            || stack.getItem() instanceof FishingRodItem;
+    }
+
+    /** Исида надевает броню на нужное место или берёт инструмент в руку; старое возвращается игроку. */
+    private void equipFromPlayer(PlayerEntity player, ItemStack stack) {
+        EquipmentSlot slot = IsidaScreenHandler.slotFor(stack);
+        ItemStack old = this.getEquippedStack(slot).copy();
+        ItemStack one = stack.copy();
+        one.setCount(1);
+        this.equipStack(slot, one);
+        this.setEquipmentDropChance(slot, 2.0F);
+        if (!player.getAbilities().creativeMode) {
+            stack.decrement(1);
+        }
+        if (!old.isEmpty()) {
+            player.getInventory().offerOrDrop(old);
+        }
+        if (slot == EquipmentSlot.MAINHAND) {
+            this.sayRaw("Инструмент? Ладно, подержу. Но работать я не обязана.");
+        } else {
+            this.sayRaw("Броня? Королеве к лицу. Можешь не восхищаться вслух.");
+        }
     }
 
     private void petMe() {
@@ -1429,6 +1507,7 @@ public class IsidaEntity extends TameableEntity {
         nbt.putInt("IsidaLevel", this.level);
         nbt.putInt("IsidaXp", this.xp);
         nbt.putInt("IsidaHunger", this.hunger);
+        nbt.put("IsidaItems", this.inventory.toNbtList());
     }
 
     @Override
@@ -1440,6 +1519,9 @@ public class IsidaEntity extends TameableEntity {
         this.xp = nbt.getInt("IsidaXp");
         if (nbt.contains("IsidaHunger")) {
             this.hunger = nbt.getInt("IsidaHunger");
+        }
+                if (nbt.contains("IsidaItems", NbtElement.LIST_TYPE)) {
+            this.inventory.readNbtList(nbt.getList("IsidaItems", NbtElement.COMPOUND_TYPE));
         }
         this.applyLevel();
     }
