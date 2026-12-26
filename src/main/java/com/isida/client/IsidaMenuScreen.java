@@ -76,12 +76,12 @@ public class IsidaMenuScreen extends HandledScreen<IsidaScreenHandler> {
             new ItemStack(Items.RED_BED), IsidaNetworking.ACTION_TOGGLE_SIT, true, true);
         this.addAction(bx + 24, by, "Погладить", "Мурр. Иногда за это даже дают опыт.",
             new ItemStack(Items.PINK_TULIP), IsidaNetworking.ACTION_PET, true, false);
-        this.addAction(bx + 48, by, "Порыбачить", "Скоро: Исида ещё учится.",
-            new ItemStack(Items.FISHING_ROD), 2, false, true);
-        this.addAction(bx + 72, by, "Рубить дерево", "Скоро: Исида ещё учится.",
-            new ItemStack(Items.IRON_AXE), 3, false, true);
-        this.addAction(bx + 96, by, "Копать", "Скоро: Исида ещё учится.",
-            new ItemStack(Items.IRON_PICKAXE), 4, false, true);
+        this.addAction(bx + 48, by, "Порыбачить", "Нужна удочка в ячейках. Исида ловит рыбу у берега.",
+            new ItemStack(Items.FISHING_ROD), 2, true, true);
+        this.addAction(bx + 72, by, "Рубить дерево", "Нужен топор в ячейках. Рубит ближайшие деревья.",
+            new ItemStack(Items.IRON_AXE), 3, true, true);
+        this.addAction(bx + 96, by, "Копать", "Нужна кирка в ячейках. Берёт руду, которую видно.",
+            new ItemStack(Items.IRON_PICKAXE), 4, true, true);
     }
 
     private void addAction(int x, int y, String name, String tip, ItemStack icon,
