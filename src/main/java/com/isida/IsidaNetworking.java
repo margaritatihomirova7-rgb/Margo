@@ -73,12 +73,18 @@ public final class IsidaNetworking {
             case ACTION_PET:
                 pet(player, isida);
                 break;
+            case 2:
+            case 3:
+            case 4:
+                IsidaJobs.toggle(player, isida, action);
+                break;
             default:
                 break;
         }
     }
 
     private static void toggleSit(ServerPlayerEntity player, IsidaEntity isida) {
+        IsidaJobs.stop(isida);
         boolean sit = !isida.isSitting();
         isida.setSitting(sit);
         isida.getNavigation().stop();
