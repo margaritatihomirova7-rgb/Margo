@@ -28,11 +28,11 @@ public class IsidaModel extends PlayerEntityModel<IsidaEntity> {
         new EntityModelLayer(new Identifier(IsidaMod.MOD_ID, "isida"), "main");
 
     public IsidaModel(ModelPart root) {
-        super(root, false);
+        super(root, true);
     }
 
     public static TexturedModelData getTexturedModelData() {
-        ModelData data = PlayerEntityModel.getTexturedModelData(Dilation.NONE, false);
+        ModelData data = PlayerEntityModel.getTexturedModelData(Dilation.NONE, true);
         ModelPartData root = data.getRoot();
         ModelPartData head = root.getChild(EntityModelPartNames.HEAD);
         ModelPartData body = root.getChild(EntityModelPartNames.BODY);
