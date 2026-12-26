@@ -189,6 +189,30 @@ public class IsidaEntity extends TameableEntity {
     private static final String NOT_ENOUGH_LINE = "Это всё? Я требовала пир, а не перекус!";
     private static final String ENOUGH_LINE = "Вкусно... Н-но я и не сомневалась, что ты умеешь выбирать!";
     private static final String SERVE_LINE = "Ты начинаешь понимать, как обслуживать королевскую особу.";
+    private static final String[] THANKS_LINES = {
+        "Шпасибо!",
+        "М-м! Вкусненько! Шпасибо!",
+        "Ты начинаешь понимать, как нужно заботиться о королеве."
+    };
+
+    private static final String[] INTRO_LINES = {
+        "Я Исида. Королева. Запомни это.",
+        "Меня зовут Исида. Можешь кланяться.",
+        "Исида. Королева этого мира. А ты теперь мой любимый слуга... ну, или скоро им станешь."
+    };
+
+    private static final String[] STARE_LINES = {
+        "Неприлично пялиться на королевских особ. Ну да, таким величием не налюбоваться.",
+        "У меня что-то на лице? Или ты просто любуешься?",
+        "Можешь смотреть, я разрешаю. Не каждый день видишь такую красоту.",
+        "Что? Никогда не видел настоящую королеву?",
+        "Ещё немного — и я начну брать плату за просмотр.",
+        "Не смотри так долго, а то влюбишься. Хотя... это было бы неудивительно.",
+        "Хмф! Если хочешь сделать комплимент, так и скажи.",
+        "Я знаю, что прекрасна. Можешь перестать напоминать мне об этом своим взглядом."
+    };
+
+    private static final String STARE_MINUTE_LINE = "Ты уже минуту смотришь. Запоминаешь моё величие?";
 
     // Страхи (она присаживается и говорит, чего боится).
     private static final String[] THUNDER_LINES = {
@@ -282,6 +306,11 @@ public class IsidaEntity extends TameableEntity {
     private long villagerFearAfter = 0L;
     private long joyAfter = 0L;
     private BlockPos lastJoyPos = null;
+    private boolean introduced = false;
+    private int stareTicks = 0;
+    private long stareAfter = 0L;
+    private boolean stareSpoke = false;
+    private boolean stareMinuteSpoke = false;
 
     public IsidaEntity(EntityType<? extends IsidaEntity> type, World world) {
         super(type, world);
@@ -411,7 +440,7 @@ public class IsidaEntity extends TameableEntity {
 
             if (ownerFar && !this.isida.waterComplained) {
                 this.isida.waterComplained = true;
-                this.isida.sayRaw("Ты куда поплыл?! Я воду терпеть не могу, но ладно, плыву за тобой!");
+                this.isida.sayRaw("Ты куда поплыл?! Ладно, плыву за тобой!");
             } else if (!ownerFar) {
                 this.isida.waterComplained = false;
             }
@@ -939,9 +968,12 @@ public class IsidaEntity extends TameableEntity {
 
         // Встреча после разлуки (или заход в игру).
         boolean sameWorld = player.getWorld() == this.getWorld();
-        double distSq = sameWorld ? this.squaredDistanceTo(player) : Double.MAX_VALUE;
+        double distSq = this.squaredDistanceTo(player);
         if (distSq < 256.0) {
-            if (this.lastSeenOwner < 0L || now - this.lastSeenOwner > 6000L) {
+            if (!this.introduced) {
+                this.introduced = true;
+                this.sayRaw(INTRO_LINES[this.random.nextInt(INTRO_LINES.length)]);
+            } else if (this.lastSeenOwner < 0L || now - this.lastSeenOwner > 6000L) {
                 this.sayRaw(GREET_LINES[this.random.nextInt(GREET_LINES.length)]);
             }
             this.lastSeenOwner = now;
@@ -991,6 +1023,7 @@ public class IsidaEntity extends TameableEntity {
         // Ревность к другим кошкам.
         if (this.age % 12 == 0) {
             this.checkCatLook(player, now);
+            this.checkStare(player, now);
         }
     }
 
@@ -1015,6 +1048,33 @@ public class IsidaEntity extends TameableEntity {
         }
     }
 
+        /** Если игрок долго смотрит на Исиду, она это комментирует. */
+    private void checkStare(ServerPlayerEntity player, long now) {
+        Vec3d look = player.getRotationVec(1.0F);
+        Vec3d to = this.getEyePos().subtract(player.getEyePos());
+        double dist = to.length();
+        boolean staring = dist < 6.0 && look.dotProduct(to.normalize()) > 0.985 && player.canSee(this);
+
+        if (!staring) {
+            this.stareTicks = Math.max(0, this.stareTicks - 24);
+            if (this.stareTicks == 0) {
+                this.stareSpoke = false;
+                this.stareMinuteSpoke = false;
+            }
+            return;
+        }
+
+        this.stareTicks += 12;
+        if (this.stareTicks >= 1200 && !this.stareMinuteSpoke) {
+            this.stareMinuteSpoke = true;
+            this.sayRaw(STARE_MINUTE_LINE);
+        } else if (this.stareTicks >= 160 && !this.stareSpoke && now >= this.stareAfter) {
+            this.stareSpoke = true;
+            this.stareAfter = now + 1200L;
+            this.sayRaw(STARE_LINES[this.random.nextInt(STARE_LINES.length)]);
+        }
+    }
+    
     /** Лёгкий шлепок (полсердечка). Если у хозяйки мало здоровья, не бьёт. */
     private void slap(ServerPlayerEntity player, long now) {
         this.swingHand(Hand.MAIN_HAND);
@@ -1215,6 +1275,8 @@ public class IsidaEntity extends TameableEntity {
                 String line;
                 if (fish) {
                     line = FISH_LINE;
+                } else if (this.random.nextInt(2) == 0) {
+                    line = THANKS_LINES[this.random.nextInt(THANKS_LINES.length)];
                 } else if (this.hunger < 60) {
                     line = NOT_ENOUGH_LINE;
                 } else if (this.random.nextInt(4) == 0) {
@@ -1508,6 +1570,7 @@ public class IsidaEntity extends TameableEntity {
         nbt.putInt("IsidaLevel", this.level);
         nbt.putInt("IsidaXp", this.xp);
         nbt.putInt("IsidaHunger", this.hunger);
+        nbt.putBoolean("IsidaIntro", this.introduced);
         nbt.put("IsidaItems", this.inventory.toNbtList());
     }
 
@@ -1518,6 +1581,7 @@ public class IsidaEntity extends TameableEntity {
             this.level = Math.max(1, nbt.getInt("IsidaLevel"));
         }
         this.xp = nbt.getInt("IsidaXp");
+        this.introduced = nbt.getBoolean("IsidaIntro");
         if (nbt.contains("IsidaHunger")) {
             this.hunger = nbt.getInt("IsidaHunger");
         }
