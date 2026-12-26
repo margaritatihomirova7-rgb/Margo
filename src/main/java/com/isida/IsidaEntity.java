@@ -331,6 +331,7 @@ public class IsidaEntity extends TameableEntity {
         // Монстров боится: убегает и прячется за хозяйкой. Сама не дерётся.
         this.goalSelector.add(1, new FearOfMonstersGoal(this, 1.4));
         this.goalSelector.add(2, new SitGoal(this));
+        this.goalSelector.add(2, new IsidaJobs.JobGoal(this));
         // Идёт за хозяйкой пешком, без телепорта.
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
         // Случайных прогулок и случайных поворотов головы нет:
