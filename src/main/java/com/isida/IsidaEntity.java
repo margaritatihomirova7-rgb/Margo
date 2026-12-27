@@ -941,7 +941,7 @@ public class IsidaEntity extends TameableEntity {
         }
         away = new Vec3d(away.x, 0.0, away.z).normalize();
         BlockPos target = this.getBlockPos().add((int) (away.x * 40), 0, (int) (away.z * 40));
-        this.exilePos = this.getWorld().getTopPosition(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, target);
+        this.exilePos = this.getWorld().getTopPosition(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, target);
     }
 
     private int ransomPoints(ItemStack stack) {
