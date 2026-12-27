@@ -36,6 +36,7 @@ public class IsidaMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        IsidaItems.register();
         IsidaNetworking.register();
         FabricDefaultAttributeRegistry.register(ISIDA, IsidaEntity.createIsidaAttributes());
 
