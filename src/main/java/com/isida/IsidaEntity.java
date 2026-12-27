@@ -30,7 +30,7 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
-import net.minecraft.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.entity.ai.goal.LongDoorInteractGoal;
 import net.minecraft.entity.ai.goal.SitGoal;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.ai.pathing.PathNodeType;
@@ -429,7 +429,7 @@ public class IsidaEntity extends TameableEntity {
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
         this.goalSelector.add(1, new LeaveGoal(this));
         this.goalSelector.add(4, new PlayWithBallGoal(this));
-        this.goalSelector.add(4, new OpenDoorGoal(this, true));
+        this.goalSelector.add(4, new LongDoorInteractGoal(this, true));
         // Случайных прогулок и случайных поворотов головы нет:
         // смотрит только на игроков, жителей, животных и монстров.
         this.goalSelector.add(5, new LookAtEntityGoal(this, PlayerEntity.class, 10.0F));
