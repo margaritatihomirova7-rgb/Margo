@@ -13,6 +13,7 @@ import net.minecraft.util.ItemScatterer;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.AbstractBannerBlock;
+import net.minecraft.block.AbstractFurnaceBlock;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.enums.BedPart;
 import net.minecraft.block.BlockState;
@@ -363,6 +364,8 @@ public class IsidaEntity extends TameableEntity {
     private long nextPlay = 0L;
     private long ballLoveAfter = 0L;
     private boolean talkOverride = false;
+    private BlockPos homePos = null;
+    private int lostTicks = 0;
     private int grudgeSlaps = 0;
     private long nextGrudgeSlap = 0L;
     private boolean introduced = false;
@@ -428,6 +431,7 @@ public class IsidaEntity extends TameableEntity {
         // Идёт за хозяйкой пешком, без телепорта.
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
         this.goalSelector.add(1, new LeaveGoal(this));
+        this.goalSelector.add(2, new GoHomeGoal(this));
         this.goalSelector.add(4, new PlayWithBallGoal(this));
         this.goalSelector.add(4, new LongDoorInteractGoal(this, true));
         // Случайных прогулок и случайных поворотов головы нет:
@@ -457,7 +461,8 @@ public class IsidaEntity extends TameableEntity {
         @Override
         public boolean canStart() {
             LivingEntity o = this.isida.getOwner();
-            if (o == null || o.isSpectator() || this.isida.isSitting() || this.isida.left) {
+            if (o == null || o.isSpectator() || this.isida.isSitting() || this.isida.left
+                || (this.isida.lostTicks >= 600 && this.isida.homePos != null)) {
                 return false;
             }
             if (o.getWorld() != this.isida.getWorld()) {
@@ -1132,6 +1137,90 @@ public class IsidaEntity extends TameableEntity {
             this.ball.velocityModified = true;
         }
     }
+
+        // ---------------------------------------------------------------- Дом
+
+    /** Запоминает дом: крыша, кровать и хотя бы две вещи из: печка, верстак, сундук. */
+    private void rememberHome() {
+        World world = this.getWorld();
+        BlockPos center = this.getBlockPos();
+        if (world.isSkyVisible(center)) {
+            return;
+        }
+        boolean bed = false;
+        boolean furnace = false;
+        boolean table = false;
+        boolean chest = false;
+        for (BlockPos p : BlockPos.iterate(center.add(-8, -2, -8), center.add(8, 3, 8))) {
+            BlockState state = world.getBlockState(p);
+            if (state.getBlock() instanceof BedBlock) {
+                bed = true;
+            } else if (state.getBlock() instanceof AbstractFurnaceBlock) {
+                furnace = true;
+            } else if (state.getBlock() instanceof CraftingTableBlock) {
+                table = true;
+            } else if (state.getBlock() instanceof ChestBlock) {
+                chest = true;
+            }
+        }
+        int extras = (furnace ? 1 : 0) + (table ? 1 : 0) + (chest ? 1 : 0);
+        if (bed && extras >= 2) {
+            this.homePos = center.toImmutable();
+        }
+    }
+
+    /** Если потерялась, идёт домой и ждёт хозяйку там. */
+    static class GoHomeGoal extends Goal {
+        private final IsidaEntity isida;
+        private int recalc;
+
+        GoHomeGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.LOOK));
+        }
+
+        private boolean farFromHome() {
+            BlockPos h = this.isida.homePos;
+            return h != null && this.isida.squaredDistanceTo(Vec3d.ofCenter(h)) > 16.0;
+        }
+
+        @Override
+        public boolean canStart() {
+            IsidaEntity i = this.isida;
+            return !i.left && !i.isSitting() && !i.isSleeping() && i.getTarget() == null
+                && IsidaJobs.current(i) == 0 && i.lostTicks >= 600 && this.farFromHome();
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            IsidaEntity i = this.isida;
+            return !i.left && !i.isSitting() && i.lostTicks >= 600 && this.farFromHome();
+        }
+
+        @Override
+        public void start() {
+            this.recalc = 0;
+            this.isida.sayRaw("Я потерялась... Пойду домой, там хотя бы кровать есть.");
+        }
+
+        @Override
+        public void stop() {
+            this.isida.getNavigation().stop();
+            if (this.isida.homePos != null && !this.farFromHome() && this.isida.lostTicks >= 600) {
+                this.isida.sayRaw("Дома. Подожду тебя здесь. Не задерживайся!");
+            }
+        }
+
+        @Override
+        public void tick() {
+            if (--this.recalc > 0) {
+                return;
+            }
+            this.recalc = 40;
+            BlockPos h = this.isida.homePos;
+            this.isida.getNavigation().startMovingTo(h.getX() + 0.5, h.getY(), h.getZ() + 0.5, 1.2);
+        }
+    }
     
     // ---------------------------------------------------------------- Звуки (немного мяу)
 
@@ -1174,6 +1263,20 @@ public class IsidaEntity extends TameableEntity {
             this.setPose(EntityPose.CROUCHING);
         }
 
+                // Потерялась ли: хозяйка далеко или в другом мире.
+        if (t % 20 == 10) {
+            LivingEntity lostOwner = this.getOwner();
+            if (lostOwner != null && (lostOwner.getWorld() != this.getWorld()
+                || this.squaredDistanceTo(lostOwner) > 2304.0)) {
+                this.lostTicks += 20;
+            } else {
+                this.lostTicks = 0;
+            }
+        }
+        if (t % 400 == 200 && !this.left) {
+            this.rememberHome();
+        }
+        
         // Криперы её боятся и убегают.
         if (t % 20 == 0) {
             this.aggroNearbyMobs();
@@ -2160,6 +2263,9 @@ public class IsidaEntity extends TameableEntity {
         nbt.putInt("IsidaXp", this.xp);
         nbt.putInt("IsidaHunger", this.hunger);
         nbt.putBoolean("IsidaLeft", this.left);
+        if (this.homePos != null) {
+            nbt.putLong("IsidaHome", this.homePos.asLong());
+        }
         nbt.putInt("IsidaRansom", this.ransom);
         if (this.exilePos != null) {
             nbt.putLong("IsidaExile", this.exilePos.asLong());
@@ -2180,6 +2286,9 @@ public class IsidaEntity extends TameableEntity {
         }
         this.xp = nbt.getInt("IsidaXp");
         this.left = nbt.getBoolean("IsidaLeft");
+        if (nbt.contains("IsidaHome")) {
+            this.homePos = BlockPos.fromLong(nbt.getLong("IsidaHome"));
+        }
         this.ransom = nbt.getInt("IsidaRansom");
         if (nbt.contains("IsidaExile")) {
             this.exilePos = BlockPos.fromLong(nbt.getLong("IsidaExile"));
