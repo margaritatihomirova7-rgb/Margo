@@ -101,6 +101,9 @@ public final class IsidaJobs {
 
     /** Нажатие кнопки задания: запустить или (если уже идёт) остановить. */
     public static void toggle(ServerPlayerEntity player, IsidaEntity isida, int job) {
+        if (isida.hasLeft()) {
+            return;
+        }
         if (current(isida) == job) {
             stop(isida);
             isida.getNavigation().stop();
