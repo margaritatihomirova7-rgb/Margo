@@ -124,6 +124,7 @@ public final class IsidaJobs {
         isida.setSitting(false);
         isida.getNavigation().stop();
         ACTIVE.put(isida.getUuid(), job);
+        isida.onSentToWork();
         switch (job) {
             case FISH:
                 isida.sayRaw("Рыбалка! Вот это достойное занятие для королевы.");
@@ -155,6 +156,7 @@ public final class IsidaJobs {
         private int oresDone = 0;
         private int fishDone = 0;
         private boolean full = false;
+        private int lastLoot = 0;
 
         public JobGoal(IsidaEntity isida) {
             this.isida = isida;
@@ -173,6 +175,7 @@ public final class IsidaJobs {
 
         @Override
         public void start() {
+            this.lastLoot = this.countLoot();
             int wanted = current(this.isida);
             if (wanted != this.job) {
                 this.resetFor(wanted);
@@ -205,6 +208,19 @@ public final class IsidaJobs {
         }
 
         private void finish(String message) {
+                    /** Сколько предметов добычи (без инструментов) лежит в ячейках Исиды. */
+        private int countLoot() {
+            SimpleInventory inventory = this.isida.getIsidaInventory();
+            int total = 0;
+            for (int i = 0; i < inventory.size(); i++) {
+                ItemStack stack = inventory.getStack(i);
+                if (stack.isEmpty() || isTool(FISH, stack) || isTool(CHOP, stack) || isTool(MINE, stack)) {
+                    continue;
+                }
+                total += stack.getCount();
+            }
+            return total;
+        }
             IsidaJobs.stop(this.isida);
             this.isida.getNavigation().stop();
             if (message != null) {
@@ -220,6 +236,19 @@ public final class IsidaJobs {
             }
             if (wanted != this.job) {
                 this.resetFor(wanted);
+            }
+
+                        // Игрок забрал добычу, пока она ещё работает.
+            if (this.isida.age % 10 == 0) {
+                int loot = this.countLoot();
+                if (loot < this.lastLoot) {
+                    this.lastLoot = loot;
+                    IsidaJobs.stop(this.isida);
+                    this.isida.getNavigation().stop();
+                    this.isida.onLootTakenEarly();
+                    return;
+                }
+                this.lastLoot = loot;
             }
 
             LivingEntity owner = this.isida.getOwner();
@@ -271,6 +300,7 @@ public final class IsidaJobs {
 
         private boolean give(ItemStack stack) {
             ItemStack left = this.isida.getIsidaInventory().addStack(stack);
+            this.lastLoot = this.countLoot();
             if (!left.isEmpty()) {
                 this.isida.dropStack(left);
                 return false;
