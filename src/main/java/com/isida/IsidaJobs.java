@@ -210,7 +210,7 @@ public final class IsidaJobs {
             this.full = false;
         }
 
-        private void finish(String message) {
+        
                     /** Сколько предметов добычи (без инструментов) лежит в ячейках Исиды. */
         private int countLoot() {
             SimpleInventory inventory = this.isida.getIsidaInventory();
@@ -224,6 +224,7 @@ public final class IsidaJobs {
             }
             return total;
         }
+        private void finish(String message) {
             IsidaJobs.stop(this.isida);
             this.isida.getNavigation().stop();
             if (message != null) {
