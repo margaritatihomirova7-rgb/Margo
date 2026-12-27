@@ -216,6 +216,36 @@ public class IsidaEntity extends TameableEntity {
     };
 
     private static final String STARE_MINUTE_LINE = "Ты уже минуту смотришь. Запоминаешь моё величие?";
+        private static final String[] ANGRY_SLAP_LINES = {
+        "Получай!",
+        "Это тебе за обиду!",
+        "Будешь знать, как меня обижать!"
+    };
+
+    private static final String[] WORK_GRUMBLE_LINES = {
+        "Работать? Мне? Королеве? Ладно, но ты мне должна.",
+        "Хмф. Нашла себе рабыню. Ладно, иду.",
+        "Я это запомню. И рыбу тоже."
+    };
+        private static final String[] HIT_LINES = {
+        "Ай! Ты что, с ума сошла?! Я тебе это припомню.",
+        "Руки при себе держи, подданная!",
+        "Это было больно. И обидно. Особенно обидно."
+    };
+
+    private static final String[] WARM_LINES = {
+        "Знаешь... с тобой не так уж и плохо.",
+        "Ты моя самая любимая слуга. Только не зазнавайся.",
+        "Если бы я могла выбирать, я бы всё равно выбрала тебя.",
+        "Мне с тобой уютно. Но это секрет."
+    };
+
+    private static final String[] COLD_LINES = {
+        "Я с тобой не разговариваю.",
+        "Хмф. Делай что хочешь.",
+        "Мне всё равно. Совсем. Ну, почти.",
+        "Ты меня обидела. Помнишь? Я помню."
+    };
 
     // Страхи (она присаживается и говорит, чего боится).
     private static final String[] THUNDER_LINES = {
@@ -310,6 +340,9 @@ public class IsidaEntity extends TameableEntity {
     private long joyAfter = 0L;
     private BlockPos lastJoyPos = null;
     private BlockPos myBed = null;
+    private int friendship = 50;
+    private int grudgeSlaps = 0;
+    private long nextGrudgeSlap = 0L;
     private boolean introduced = false;
     private int stareTicks = 0;
     private long stareAfter = 0L;
@@ -367,6 +400,7 @@ public class IsidaEntity extends TameableEntity {
         // Монстров боится: убегает и прячется за хозяйкой. Сама не дерётся.
         this.goalSelector.add(1, new FearOfMonstersGoal(this, 1.4));
         this.goalSelector.add(2, new SitGoal(this));
+        this.goalSelector.add(1, new AngryAtOwnerGoal(this));
         this.goalSelector.add(2, new SleepInBedGoal(this));
         this.goalSelector.add(2, new IsidaJobs.JobGoal(this));
         // Идёт за хозяйкой пешком, без телепорта.
@@ -717,6 +751,129 @@ public class IsidaEntity extends TameableEntity {
         }
     }
 
+        // ---------------------------------------------------------------- Дружба
+
+    public void addFriendship(int delta) {
+        int old = this.friendship;
+        this.friendship = Math.max(0, Math.min(100, this.friendship + delta));
+        if (this.friendship <= 20 && old > 20) {
+            this.sayRaw("Знаешь что? Я на тебя обиделась.");
+            this.makeAngryAtOwner(1);
+        } else if (this.friendship >= 70 && old < 70) {
+            this.sayRaw("Кажется, ты мне нравишься. Совсем чуть-чуть. Не зазнавайся.");
+        }
+    }
+
+    private String friendshipTitle() {
+        if (this.friendship <= 10) {
+            return "обижена";
+        } else if (this.friendship <= 30) {
+            return "холодна";
+        } else if (this.friendship < 70) {
+            return "нормально";
+        } else if (this.friendship < 90) {
+            return "дружим";
+        }
+        return "обожает";
+    }
+
+        // ---------------------------------------------------------------- Обида на хозяйку
+
+    /** Исида обиделась: подойдёт и шлёпнет несколько раз. */
+    public void makeAngryAtOwner(int slaps) {
+        this.grudgeSlaps = Math.max(this.grudgeSlaps, slaps);
+        if (this.isSitting()) {
+            this.setSitting(false);
+        }
+        this.setTarget(null);
+    }
+
+    /** Вызывать, когда Исиду отправили добывать (дерево, руда, рыба). */
+    public void onSentToWork() {
+        this.addFriendship(-2);
+        this.sayRaw(WORK_GRUMBLE_LINES[this.random.nextInt(WORK_GRUMBLE_LINES.length)]);
+    }
+
+    /** Вызывать, когда игрок забрал добычу раньше времени. */
+    public void onLootTakenEarly() {
+        this.addFriendship(-20);
+        this.sayRaw("Я ещё не закончила! Ты у меня добычу вырвала?! Это низко!");
+        this.makeAngryAtOwner(3);
+    }
+
+    private void angrySlap(ServerPlayerEntity player, long now) {
+        this.swingHand(Hand.MAIN_HAND);
+        this.hurtReactionAfter = now + 400L;
+        player.damage(this.getDamageSources().mobAttack(this), 2.0F);
+        if (this.grudgeSlaps <= 0) {
+            this.sayRaw("Вот теперь мы квиты. Почти.");
+        } else {
+            this.sayRaw(ANGRY_SLAP_LINES[this.random.nextInt(ANGRY_SLAP_LINES.length)]);
+        }
+    }
+
+    static class AngryAtOwnerGoal extends Goal {
+        private final IsidaEntity isida;
+        private LivingEntity owner;
+        private int recalc;
+
+        AngryAtOwnerGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.LOOK));
+        }
+
+        @Override
+        public boolean canStart() {
+            if (this.isida.grudgeSlaps <= 0) {
+                return false;
+            }
+            LivingEntity o = this.isida.getOwner();
+            if (o == null || !o.isAlive() || o.isSpectator()) {
+                return false;
+            }
+            if (this.isida.squaredDistanceTo(o) > 1600.0) {
+                return false;
+            }
+            this.owner = o;
+            return true;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return this.isida.grudgeSlaps > 0 && this.owner != null && this.owner.isAlive()
+                && this.isida.squaredDistanceTo(this.owner) <= 1600.0;
+        }
+
+        @Override
+        public void start() {
+            this.recalc = 0;
+        }
+
+        @Override
+        public void stop() {
+            this.owner = null;
+            this.isida.getNavigation().stop();
+        }
+
+        @Override
+        public void tick() {
+            this.isida.getLookControl().lookAt(this.owner, 30.0F, 30.0F);
+            double distSq = this.isida.squaredDistanceTo(this.owner);
+            if (distSq <= 4.0) {
+                this.isida.getNavigation().stop();
+                long now = this.isida.getWorld().getTime();
+                if (now >= this.isida.nextGrudgeSlap && this.owner instanceof ServerPlayerEntity player) {
+                    this.isida.nextGrudgeSlap = now + 30L;
+                    this.isida.grudgeSlaps--;
+                    this.isida.angrySlap(player, now);
+                }
+            } else if (--this.recalc <= 0) {
+                this.recalc = this.getTickCount(10);
+                this.isida.getNavigation().startMovingTo(this.owner, 1.3);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- Звуки (немного мяу)
 
     @Override
@@ -804,6 +961,7 @@ public class IsidaEntity extends TameableEntity {
                 this.sayRaw("Принеси мне рыбу. И желательно на золотом подносе.");
             } else if (this.hunger == 0) {
                 this.say(IsidaTalk.Topic.STARVING, true);
+                this.addFriendship(-3);
             }
         }
 
@@ -1107,6 +1265,7 @@ public class IsidaEntity extends TameableEntity {
         if (distSq > 196.0) {
             if (!this.leaveWarned) {
                 this.leaveWarned = true;
+                this.addFriendship(-1);
                 this.sayRaw(LEAVE_LINES[this.random.nextInt(LEAVE_LINES.length)]);
             }
         } else if (distSq <= 100.0) {
@@ -1203,7 +1362,7 @@ public class IsidaEntity extends TameableEntity {
     private void slap(ServerPlayerEntity player, long now) {
         this.swingHand(Hand.MAIN_HAND);
         this.hurtReactionAfter = now + 400L;
-        if (player.getHealth() > 6.0F) {
+        if (player.getHealth() > 0.0F) {
             player.damage(this.getDamageSources().mobAttack(this), 1.0F);
         }
     }
@@ -1285,6 +1444,12 @@ public class IsidaEntity extends TameableEntity {
         }
 
         ArrayList<String> fresh = new ArrayList<>(pool);
+        if (this.friendship >= 70) {
+            Collections.addAll(pool, WARM_LINES);
+        }
+        if (this.friendship <= 30) {
+            Collections.addAll(pool, COLD_LINES);
+        }
         fresh.removeAll(this.recentLines);
         if (fresh.isEmpty()) {
             fresh = pool;
@@ -1323,6 +1488,11 @@ public class IsidaEntity extends TameableEntity {
     @Override
     public boolean damage(DamageSource source, float amount) {
         boolean result = super.damage(source, amount);
+                if (result && source.getAttacker() != null && source.getAttacker() == this.getOwner()) {
+            this.addFriendship(-8);
+            this.sayRaw(HIT_LINES[this.random.nextInt(HIT_LINES.length)]);
+            this.makeAngryAtOwner(2);
+        }
         if (result && !this.getWorld().isClient && this.isAlive() && !source.isOf(DamageTypes.STARVE)) {
             if (this.getHealth() < this.getMaxHealth() * 0.3F) {
                 this.say(IsidaTalk.Topic.LOW_HP, false);
@@ -1409,6 +1579,7 @@ public class IsidaEntity extends TameableEntity {
                     line = ENOUGH_LINE;
                 }
                 this.sayRaw(line);
+                this.addFriendship(fish ? 3 : 1);
                 this.addXp(gainXp);
             }
             return ActionResult.success(client);
@@ -1512,6 +1683,11 @@ public class IsidaEntity extends TameableEntity {
     }
 
     private void petMe() {
+            if (this.friendship <= 10) {
+            this.sayRaw("Руки убери. Я с тобой не разговариваю.");
+            return;
+        }
+        this.addFriendship(1);
         long now = this.getWorld().getTime();
         boolean firstAfterPause = now - this.lastPetTime > 200L;
         this.petCount++;
@@ -1545,7 +1721,7 @@ public class IsidaEntity extends TameableEntity {
         } else if (stack.isOf(Items.STICK)) {
             line = "Палка! Классика. Можно и по зомби, и кошку подразнить.";
         } else if (stack.isOf(Items.WATER_BUCKET)) {
-            line = "Убери! Убери немедленно! Я воды боюсь!";
+            line = "Ооо! Водичка! Щас поплаваем ";
         } else if (stack.isOf(Items.FISHING_ROD)) {
             line = "Удочка! Тут я полностью за. Рыбка, иди к маме!";
         } else if (stack.isOf(Items.BONE)) {
@@ -1562,6 +1738,8 @@ public class IsidaEntity extends TameableEntity {
                 this.level, this.xp, xpNeeded(this.level), this.getHealth(), this.getMaxHealth(),
                 this.hunger, MAX_HUNGER);
             serverPlayer.sendMessage(Text.literal(text).formatted(Formatting.GOLD), false);
+            serverPlayer.sendMessage(Text.literal("Дружба: " + this.friendshipTitle() + " (" + this.friendship + "/100)")
+                .formatted(Formatting.GOLD), false);
         }
     }
 
@@ -1679,6 +1857,9 @@ public class IsidaEntity extends TameableEntity {
         if (!(owner instanceof ServerPlayerEntity player)) {
             return;
         }
+        if (this.friendship <= 20 && this.random.nextInt(3) == 0) {
+            line = "Хмф. " + line;
+        }
         this.lastTalkTime = this.getWorld().getTime();
         player.sendMessage(
             Text.literal("<Исида> ").formatted(Formatting.GOLD, Formatting.BOLD)
@@ -1694,6 +1875,7 @@ public class IsidaEntity extends TameableEntity {
         nbt.putInt("IsidaLevel", this.level);
         nbt.putInt("IsidaXp", this.xp);
         nbt.putInt("IsidaHunger", this.hunger);
+        nbt.putInt("IsidaFriend", this.friendship);
         if (this.myBed != null) {
             nbt.putLong("IsidaBed", this.myBed.asLong());
         }
@@ -1708,6 +1890,9 @@ public class IsidaEntity extends TameableEntity {
             this.level = Math.max(1, nbt.getInt("IsidaLevel"));
         }
         this.xp = nbt.getInt("IsidaXp");
+        if (nbt.contains("IsidaFriend")) {
+            this.friendship = nbt.getInt("IsidaFriend");
+        }
         if (nbt.contains("IsidaBed")) {
             this.myBed = BlockPos.fromLong(nbt.getLong("IsidaBed"));
         }
