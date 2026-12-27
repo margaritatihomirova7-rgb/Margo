@@ -27,6 +27,7 @@ import net.minecraft.block.TorchBlock;
 import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
 import net.minecraft.entity.ai.goal.OpenDoorGoal;
@@ -216,6 +217,21 @@ public class IsidaEntity extends TameableEntity {
     };
 
     private static final String STARE_MINUTE_LINE = "Ты уже минуту смотришь. Запоминаешь моё величие?";
+        private static final int RANSOM_NEEDED = 30;
+
+    private static final String[] BALL_LINES = {
+        "Шарик! Красный! Мой! Не трогай, я играю!",
+        "О-о-о, шарик! Королевская игрушка!",
+        "Шарик... такой блестящий... Не смотри на меня, я просто проверяю его на прочность."
+    };
+
+    private static final String[] RANSOM_LINES = {
+        "Хм. Это начало. Но мне всё ещё мало.",
+        "Вкусно... но я всё ещё обижена.",
+        "Ещё. Королева голодна и зла.",
+        "Неплохо. Но ты меня так просто не задобришь."
+    };
+    
         private static final String[] ANGRY_SLAP_LINES = {
         "Получай!",
         "Это тебе за обиду!",
@@ -341,6 +357,12 @@ public class IsidaEntity extends TameableEntity {
     private BlockPos lastJoyPos = null;
     private BlockPos myBed = null;
     private int friendship = 50;
+    private boolean left = false;
+    private int ransom = 0;
+    private BlockPos exilePos = null;
+    private long nextPlay = 0L;
+    private long ballLoveAfter = 0L;
+    private boolean talkOverride = false;
     private int grudgeSlaps = 0;
     private long nextGrudgeSlap = 0L;
     private boolean introduced = false;
@@ -405,6 +427,8 @@ public class IsidaEntity extends TameableEntity {
         this.goalSelector.add(2, new IsidaJobs.JobGoal(this));
         // Идёт за хозяйкой пешком, без телепорта.
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
+        this.goalSelector.add(1, new LeaveGoal(this));
+        this.goalSelector.add(4, new PlayWithBallGoal(this));
         this.goalSelector.add(4, new OpenDoorGoal(this, true));
         // Случайных прогулок и случайных поворотов головы нет:
         // смотрит только на игроков, жителей, животных и монстров.
@@ -433,7 +457,7 @@ public class IsidaEntity extends TameableEntity {
         @Override
         public boolean canStart() {
             LivingEntity o = this.isida.getOwner();
-            if (o == null || o.isSpectator() || this.isida.isSitting()) {
+            if (o == null || o.isSpectator() || this.isida.isSitting() || this.isida.left) {
                 return false;
             }
             if (o.getWorld() != this.isida.getWorld()) {
@@ -448,7 +472,7 @@ public class IsidaEntity extends TameableEntity {
 
         @Override
         public boolean shouldContinue() {
-            if (this.owner == null || !this.owner.isAlive() || this.isida.isSitting()) {
+        if (this.owner == null || !this.owner.isAlive() || this.isida.isSitting() || this.isida.left) {
                 return false;
             }
             if (this.owner.getWorld() != this.isida.getWorld()) {
@@ -644,6 +668,9 @@ public class IsidaEntity extends TameableEntity {
 
     /** Ищет кровать для Исиды (запоминает одну и спит только на ней). */
     private BlockPos findBed() {
+        if (this.left) {
+            return null;
+        }
         World world = this.getWorld();
         if (this.myBed != null) {
             BlockState st = world.getBlockState(this.myBed);
@@ -754,8 +781,15 @@ public class IsidaEntity extends TameableEntity {
         // ---------------------------------------------------------------- Дружба
 
     public void addFriendship(int delta) {
+        if (this.left) {
+            return;
+        }
         int old = this.friendship;
         this.friendship = Math.max(0, Math.min(100, this.friendship + delta));
+        if (this.friendship <= 0) {
+            this.leaveForever();
+            return;
+        }
         if (this.friendship <= 20 && old > 20) {
             this.sayRaw("Знаешь что? Я на тебя обиделась.");
             this.makeAngryAtOwner(1);
@@ -781,6 +815,9 @@ public class IsidaEntity extends TameableEntity {
 
     /** Исида обиделась: подойдёт и шлёпнет несколько раз. */
     public void makeAngryAtOwner(int slaps) {
+        if (this.left) {
+            return;
+        }
         this.grudgeSlaps = Math.max(this.grudgeSlaps, slaps);
         if (this.isSitting()) {
             this.setSitting(false);
@@ -876,6 +913,226 @@ public class IsidaEntity extends TameableEntity {
         }
     }
 
+        // ---------------------------------------------------------------- Уход и возвращение
+
+    public boolean hasLeft() {
+        return this.left;
+    }
+
+    private void sayLeft(String line) {
+        this.talkOverride = true;
+        this.sayRaw(line);
+        this.talkOverride = false;
+    }
+
+    private void leaveForever() {
+        this.left = true;
+        this.ransom = 0;
+        this.grudgeSlaps = 0;
+        IsidaJobs.stop(this);
+        this.setSitting(false);
+        this.setTarget(null);
+        this.sayLeft("Всё. С меня хватит. Я ухожу. Не ищи меня... хотя если принесёшь много мяса, может, и вернусь.");
+
+        Vec3d away = new Vec3d(this.random.nextDouble() - 0.5, 0.0, this.random.nextDouble() - 0.5);
+        LivingEntity owner = this.getOwner();
+        if (owner != null) {
+            away = this.getPos().subtract(owner.getPos());
+        }
+        away = new Vec3d(away.x, 0.0, away.z).normalize();
+        BlockPos target = this.getBlockPos().add((int) (away.x * 40), 0, (int) (away.z * 40));
+        this.exilePos = this.getWorld().getTopPosition(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, target);
+    }
+
+    private int ransomPoints(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return 0;
+        }
+        if (stack.isFood()) {
+            FoodComponent food = stack.getItem().getFoodComponent();
+            if (food != null && (food.isMeat() || stack.isIn(ItemTags.FISHES))) {
+                return Math.max(1, food.getHunger() / 2);
+            }
+        }
+        if (stack.isOf(Items.GOLD_INGOT)) {
+            return 5;
+        }
+        if (stack.isOf(Items.DIAMOND)) {
+            return 10;
+        }
+        return 0;
+    }
+
+    private void handleRansom(PlayerEntity player, ItemStack stack, Hand hand) {
+        if (hand != Hand.MAIN_HAND) {
+            return;
+        }
+        int points = this.ransomPoints(stack);
+        if (points <= 0) {
+            this.sayLeft("Я с тобой не разговариваю. Принеси мяса. Много мяса.");
+            return;
+        }
+        if (!player.getAbilities().creativeMode) {
+            stack.decrement(1);
+        }
+        this.ransom += points;
+        this.playSound(SoundEvents.ENTITY_GENERIC_EAT, 1.0F, 1.0F);
+        if (this.ransom >= RANSOM_NEEDED) {
+            this.returnFromExile();
+        } else {
+            this.sayLeft(RANSOM_LINES[this.random.nextInt(RANSOM_LINES.length)]
+                + " (" + this.ransom + "/" + RANSOM_NEEDED + ")");
+        }
+    }
+
+    private void returnFromExile() {
+        this.left = false;
+        this.ransom = 0;
+        this.exilePos = null;
+        this.friendship = 30;
+        this.sayLeft("...Ладно. Ты меня задобрила. Но я всё ещё помню, что ты натворила.");
+        this.jump();
+        if (this.getWorld() instanceof ServerWorld serverWorld) {
+            serverWorld.spawnParticles(ParticleTypes.HEART,
+                this.getX(), this.getBodyY(0.8), this.getZ(), 8, 0.4, 0.5, 0.4, 0.02);
+        }
+    }
+
+    /** Уходит на место изгнания и стоит там, пока её не вернут. */
+    static class LeaveGoal extends Goal {
+        private final IsidaEntity isida;
+        private int recalc;
+
+        LeaveGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.LOOK));
+        }
+
+        private boolean awayFromSpot() {
+            BlockPos p = this.isida.exilePos;
+            return p != null && this.isida.squaredDistanceTo(Vec3d.ofCenter(p)) > 9.0;
+        }
+
+        @Override
+        public boolean canStart() {
+            return this.isida.left && this.awayFromSpot();
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return this.isida.left && this.awayFromSpot();
+        }
+
+        @Override
+        public void tick() {
+            if (--this.recalc > 0) {
+                return;
+            }
+            this.recalc = 20;
+            BlockPos p = this.isida.exilePos;
+            this.isida.getNavigation().startMovingTo(p.getX() + 0.5, p.getY(), p.getZ() + 0.5, 1.3);
+        }
+    }
+
+    // ---------------------------------------------------------------- Игра с шариком
+
+    /** Увидела брошенный красный шарик: бежит играть, подбивает его, в конце пинает к хозяйке. */
+    static class PlayWithBallGoal extends Goal {
+        private final IsidaEntity isida;
+        private ItemEntity ball;
+        private int playTicks;
+        private int hitTimer;
+        private int recalc;
+
+        PlayWithBallGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.LOOK));
+        }
+
+        @Override
+        public boolean canStart() {
+            IsidaEntity i = this.isida;
+            if (i.left || i.isSitting() || i.isSleeping() || i.getTarget() != null || i.grudgeSlaps > 0
+                || IsidaJobs.current(i) != 0) {
+                return false;
+            }
+            if (i.getWorld().getTime() < i.nextPlay) {
+                return false;
+            }
+            Box area = i.getBoundingBox().expand(12.0);
+            ItemEntity best = null;
+            double bestDist = Double.MAX_VALUE;
+            for (ItemEntity item : i.getWorld().getEntitiesByClass(ItemEntity.class, area,
+                e -> e.getStack().isOf(IsidaItems.BALL))) {
+                double d = i.squaredDistanceTo(item);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = item;
+                }
+            }
+            if (best == null) {
+                return false;
+            }
+            this.ball = best;
+            return true;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return this.ball != null && !this.ball.isRemoved() && this.playTicks < 500
+                && !this.isida.left && this.isida.getTarget() == null && !this.isida.isSitting();
+        }
+
+        @Override
+        public void start() {
+            this.playTicks = 0;
+            this.hitTimer = 0;
+            this.recalc = 0;
+            this.ball.setNeverDespawn();
+            this.isida.sayRaw(BALL_LINES[this.isida.random.nextInt(BALL_LINES.length)]);
+        }
+
+        @Override
+        public void stop() {
+            this.isida.getNavigation().stop();
+            this.isida.nextPlay = this.isida.getWorld().getTime() + 6000L;
+            this.ball = null;
+        }
+
+        @Override
+        public void tick() {
+            this.playTicks++;
+            this.isida.getLookControl().lookAt(this.ball, 30.0F, 30.0F);
+            if (this.isida.squaredDistanceTo(this.ball) > 2.5) {
+                if (--this.recalc <= 0) {
+                    this.recalc = 8;
+                    this.isida.getNavigation().startMovingTo(this.ball, 1.2);
+                }
+                return;
+            }
+            this.isida.getNavigation().stop();
+            if (--this.hitTimer > 0) {
+                return;
+            }
+            this.hitTimer = 14;
+            this.isida.swingHand(Hand.MAIN_HAND);
+            this.isida.playSound(SoundEvents.ENTITY_ITEM_PICKUP, 0.6F, 1.6F);
+
+            Vec3d push;
+            LivingEntity owner = this.isida.getOwner();
+            if (this.playTicks > 400 && owner != null) {
+                push = owner.getPos().subtract(this.ball.getPos()).normalize().multiply(0.45).add(0.0, 0.25, 0.0);
+                this.isida.sayRaw("Лови, подданная! ...Ладно, играй сама.");
+                this.playTicks = 500;
+            } else {
+                double angle = this.isida.getRandom().nextDouble() * Math.PI * 2.0;
+                push = new Vec3d(Math.cos(angle) * 0.35, 0.3, Math.sin(angle) * 0.35);
+            }
+            this.ball.setVelocity(push);
+            this.ball.velocityModified = true;
+        }
+    }
+    
     // ---------------------------------------------------------------- Звуки (немного мяу)
 
     @Override
@@ -1362,6 +1619,9 @@ public class IsidaEntity extends TameableEntity {
     
     /** Лёгкий шлепок (полсердечка). Если у хозяйки мало здоровья, не бьёт. */
     private void slap(ServerPlayerEntity player, long now) {
+        if (this.left) {
+            return;
+        }
         this.swingHand(Hand.MAIN_HAND);
         this.hurtReactionAfter = now + 400L;
         if (player.getHealth() > 0.0F) {
@@ -1536,6 +1796,12 @@ public class IsidaEntity extends TameableEntity {
     public ActionResult interactMob(PlayerEntity player, Hand hand) {
         ItemStack stack = player.getStackInHand(hand);
         boolean client = this.getWorld().isClient;
+        if (this.left && this.isOwner(player)) {
+            if (!client) {
+                this.handleRansom(player, stack, hand);
+            }
+            return ActionResult.success(client);
+        }
 
         if (!this.isOwner(player)) {
             return ActionResult.PASS;
@@ -1711,6 +1977,16 @@ public class IsidaEntity extends TameableEntity {
     }
 
     private void reactToItem(ItemStack stack) {
+        if (stack.isOf(IsidaItems.BALL)) {
+            this.sayRaw("Мой шарик! Дай поиграть! ...Брось его на пол.");
+            this.jump();
+            long now = this.getWorld().getTime();
+            if (now >= this.ballLoveAfter) {
+                this.ballLoveAfter = now + 1200L;
+                this.addFriendship(2);
+            }
+            return;
+        }
         String line;
         if (stack.isOf(Items.DIAMOND) || stack.isOf(Items.EMERALD)) {
             line = "Ого, блестяшка! Это мне? Нет? Ну ладно, полюбуюсь издалека.";
@@ -1828,6 +2104,9 @@ public class IsidaEntity extends TameableEntity {
     // ---------------------------------------------------------------- Речь
 
     public void say(IsidaTalk.Topic topic, boolean force, Object... args) {
+        if (this.left) {
+            return;
+        }
         if (this.getWorld().isClient) {
             return;
         }
@@ -1852,6 +2131,9 @@ public class IsidaEntity extends TameableEntity {
 
     /** Сказать свою фразу напрямую, без списка IsidaTalk. */
     public void sayRaw(String line) {
+        if (this.left && !this.talkOverride) {
+            return;
+        }
         if (this.getWorld().isClient) {
             return;
         }
@@ -1877,6 +2159,11 @@ public class IsidaEntity extends TameableEntity {
         nbt.putInt("IsidaLevel", this.level);
         nbt.putInt("IsidaXp", this.xp);
         nbt.putInt("IsidaHunger", this.hunger);
+        nbt.putBoolean("IsidaLeft", this.left);
+        nbt.putInt("IsidaRansom", this.ransom);
+        if (this.exilePos != null) {
+            nbt.putLong("IsidaExile", this.exilePos.asLong());
+        }
         nbt.putInt("IsidaFriend", this.friendship);
         if (this.myBed != null) {
             nbt.putLong("IsidaBed", this.myBed.asLong());
@@ -1892,6 +2179,11 @@ public class IsidaEntity extends TameableEntity {
             this.level = Math.max(1, nbt.getInt("IsidaLevel"));
         }
         this.xp = nbt.getInt("IsidaXp");
+        this.left = nbt.getBoolean("IsidaLeft");
+        this.ransom = nbt.getInt("IsidaRansom");
+        if (nbt.contains("IsidaExile")) {
+            this.exilePos = BlockPos.fromLong(nbt.getLong("IsidaExile"));
+        }
         if (nbt.contains("IsidaFriend")) {
             this.friendship = nbt.getInt("IsidaFriend");
         }
