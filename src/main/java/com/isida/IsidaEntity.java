@@ -791,7 +791,9 @@ public class IsidaEntity extends TameableEntity {
     /** Вызывать, когда Исиду отправили добывать (дерево, руда, рыба). */
     public void onSentToWork() {
         this.addFriendship(-2);
-        this.sayRaw(WORK_GRUMBLE_LINES[this.random.nextInt(WORK_GRUMBLE_LINES.length)]);
+                if (this.random.nextInt(2) == 0) {
+            this.sayRaw(WORK_GRUMBLE_LINES[this.random.nextInt(WORK_GRUMBLE_LINES.length)]);
+        }
     }
 
     /** Вызывать, когда игрок забрал добычу раньше времени. */
