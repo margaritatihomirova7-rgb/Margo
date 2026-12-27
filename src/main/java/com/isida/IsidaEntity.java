@@ -28,9 +28,11 @@ import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
+import net.minecraft.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.entity.ai.goal.SitGoal;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.ai.pathing.PathNodeType;
+import net.minecraft.entity.ai.pathing.MobNavigation;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttribute;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
@@ -317,6 +319,9 @@ public class IsidaEntity extends TameableEntity {
         this.setPersistent();
         this.setCustomNameVisible(true);
         this.setPathfindingPenalty(PathNodeType.WATER, -1.0F);
+        if (this.getNavigation() instanceof MobNavigation nav) {
+            nav.setCanPathThroughDoors(true);
+        }
                 // Снаряжение (броня и предмет в руке) гарантированно выпадает, если Исида погибнет.
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             this.setEquipmentDropChance(slot, 2.0F);
@@ -363,6 +368,7 @@ public class IsidaEntity extends TameableEntity {
         this.goalSelector.add(2, new IsidaJobs.JobGoal(this));
         // Идёт за хозяйкой пешком, без телепорта.
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
+        this.goalSelector.add(4, new OpenDoorGoal(this, true));
         // Случайных прогулок и случайных поворотов головы нет:
         // смотрит только на игроков, жителей, животных и монстров.
         this.goalSelector.add(5, new LookAtEntityGoal(this, PlayerEntity.class, 10.0F));
