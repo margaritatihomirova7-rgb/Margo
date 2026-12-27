@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.AbstractBannerBlock;
 import net.minecraft.block.BedBlock;
+import net.minecraft.block.enums.BedPart;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.CandleBlock;
@@ -308,6 +309,7 @@ public class IsidaEntity extends TameableEntity {
     private long villagerFearAfter = 0L;
     private long joyAfter = 0L;
     private BlockPos lastJoyPos = null;
+    private BlockPos myBed = null;
     private boolean introduced = false;
     private int stareTicks = 0;
     private long stareAfter = 0L;
@@ -365,6 +367,7 @@ public class IsidaEntity extends TameableEntity {
         // Монстров боится: убегает и прячется за хозяйкой. Сама не дерётся.
         this.goalSelector.add(1, new FearOfMonstersGoal(this, 1.4));
         this.goalSelector.add(2, new SitGoal(this));
+        this.goalSelector.add(2, new SleepInBedGoal(this));
         this.goalSelector.add(2, new IsidaJobs.JobGoal(this));
         // Идёт за хозяйкой пешком, без телепорта.
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
@@ -603,6 +606,117 @@ public class IsidaEntity extends TameableEntity {
         return this.getWorld();
     }
 
+        // ---------------------------------------------------------------- Сон в кровати
+
+    /** Ищет кровать для Исиды (запоминает одну и спит только на ней). */
+    private BlockPos findBed() {
+        World world = this.getWorld();
+        if (this.myBed != null) {
+            BlockState st = world.getBlockState(this.myBed);
+            if (st.getBlock() instanceof BedBlock && st.get(BedBlock.PART) == BedPart.HEAD) {
+                boolean free = !st.get(BedBlock.OCCUPIED) || this.isSleeping();
+                if (free && this.squaredDistanceTo(Vec3d.ofCenter(this.myBed)) < 576.0) {
+                    return this.myBed;
+                }
+                return null;
+            }
+            this.myBed = null;
+        }
+
+        BlockPos center = this.getBlockPos();
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.iterate(center.add(-16, -4, -16), center.add(16, 4, 16))) {
+            BlockState st = world.getBlockState(p);
+            if (st.getBlock() instanceof BedBlock
+                && st.get(BedBlock.PART) == BedPart.HEAD
+                && !st.get(BedBlock.OCCUPIED)) {
+                double d = this.squaredDistanceTo(Vec3d.ofCenter(p));
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = p.toImmutable();
+                }
+            }
+        }
+        this.myBed = best;
+        return best;
+    }
+
+    static class SleepInBedGoal extends Goal {
+        private final IsidaEntity isida;
+        private int recalc;
+
+        SleepInBedGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.JUMP, Goal.Control.LOOK));
+        }
+
+        @Override
+        public boolean canStart() {
+            if (this.isida.isSitting() || this.isida.getTarget() != null) {
+                return false;
+            }
+            if (!this.isida.getWorld().isNight()) {
+                return false;
+            }
+            LivingEntity owner = this.isida.getOwner();
+            if (owner == null || this.isida.squaredDistanceTo(owner) > 576.0) {
+                return false;
+            }
+            return this.isida.findBed() != null;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            if (this.isida.isSitting() || this.isida.getTarget() != null) {
+                return false;
+            }
+            if (!this.isida.getWorld().isNight() || this.isida.myBed == null) {
+                return false;
+            }
+            LivingEntity owner = this.isida.getOwner();
+            return owner != null && this.isida.squaredDistanceTo(owner) <= 1024.0;
+        }
+
+        @Override
+        public void start() {
+            this.recalc = 0;
+        }
+
+        @Override
+        public void stop() {
+            if (this.isida.isSleeping()) {
+                this.isida.wakeUp();
+                this.isida.sayRaw("Доброе утро. Рыба готова?");
+            }
+            this.isida.getNavigation().stop();
+        }
+
+        @Override
+        public void tick() {
+            BlockPos bed = this.isida.myBed;
+            if (bed == null) {
+                return;
+            }
+            if (this.isida.isSleeping()) {
+                this.isida.getNavigation().stop();
+                return;
+            }
+            if (--this.recalc > 0) {
+                return;
+            }
+            this.recalc = this.getTickCount(10);
+
+            double distSq = this.isida.squaredDistanceTo(bed.getX() + 0.5, bed.getY() + 0.5, bed.getZ() + 0.5);
+            if (distSq <= 2.5) {
+                this.isida.sleep(bed);
+                this.isida.sayRaw("Спокойной ночи... Только не шуми.");
+            } else {
+                this.isida.getNavigation().startMovingTo(bed.getX() + 0.5, bed.getY(), bed.getZ() + 0.5, 1.0);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- Звуки (немного мяу)
 
     @Override
@@ -786,6 +900,10 @@ public class IsidaEntity extends TameableEntity {
     }
 
     private void checkFear(long now) {
+        if (this.isSleeping()) {
+            this.stopCrouch();
+            return;
+        }
         if (this.isSitting()) {
             this.stopCrouch();
             return;
@@ -1576,6 +1694,9 @@ public class IsidaEntity extends TameableEntity {
         nbt.putInt("IsidaLevel", this.level);
         nbt.putInt("IsidaXp", this.xp);
         nbt.putInt("IsidaHunger", this.hunger);
+        if (this.myBed != null) {
+            nbt.putLong("IsidaBed", this.myBed.asLong());
+        }
         nbt.putBoolean("IsidaIntro", this.introduced);
         nbt.put("IsidaItems", this.inventory.toNbtList());
     }
@@ -1587,6 +1708,9 @@ public class IsidaEntity extends TameableEntity {
             this.level = Math.max(1, nbt.getInt("IsidaLevel"));
         }
         this.xp = nbt.getInt("IsidaXp");
+        if (nbt.contains("IsidaBed")) {
+            this.myBed = BlockPos.fromLong(nbt.getLong("IsidaBed"));
+        }
         this.introduced = nbt.getBoolean("IsidaIntro");
         if (nbt.contains("IsidaHunger")) {
             this.hunger = nbt.getInt("IsidaHunger");
