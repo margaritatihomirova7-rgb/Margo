@@ -2058,7 +2058,7 @@ public class IsidaEntity extends TameableEntity {
 
         // Голод: -1 примерно каждые 20 секунд.
         if (t % 400 == 0 && this.hunger > 0) {
-           if (!IsidaSkills.skipHunger(this)) {
+          this.hunger--;
     this.hunger--;
 }
             if (this.hunger == 30) {
