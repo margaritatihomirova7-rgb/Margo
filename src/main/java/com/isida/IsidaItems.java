@@ -23,6 +23,7 @@ public final class IsidaItems {
     }
 
     public static void register() {
+        IsidaHelp.register();
         Registry.register(Registries.ITEM, new Identifier(IsidaMod.MOD_ID, "red_ball"), BALL);
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS).register(entries -> entries.add(BALL));
 
