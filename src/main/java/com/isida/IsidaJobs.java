@@ -379,7 +379,7 @@ public final class IsidaJobs {
             if (this.tree.isEmpty()) {
                 this.treesDone++;
                 this.isida.addXp(1);
-                if (this.treesDone >= 6) {
+                if (this.treesDone >= IsidaSkills.maxTrees(this.isida)) {
                     this.finish("Хватит с меня деревьев. Нарубила брёвен: " + this.logsDone + ".");
                     return;
                 }
@@ -389,7 +389,7 @@ public final class IsidaJobs {
             if (--this.timer > 0) {
                 return;
             }
-            this.timer = 12;
+            this.timer = IsidaSkills.chopDelay(this.isida);
             BlockPos pos = this.tree.remove(0);
             BlockState state = world.getBlockState(pos);
             if (!state.isIn(BlockTags.LOGS)) {
@@ -498,7 +498,7 @@ public final class IsidaJobs {
                 }
                 if (this.moveNear(this.target, 9.0)) {
                     this.phase = 2;
-                    this.timer = 30;
+                   this.timer = IsidaSkills.mineDelay(this.isida);
                 } else if (++this.phaseTicks > 400) {
                     this.bad.add(this.target);
                     this.phase = 0;
@@ -516,7 +516,7 @@ public final class IsidaJobs {
             }
             BlockState state = world.getBlockState(this.target);
             if (this.isOre(state)) {
-                this.breakAndCollect(this.target, state);
+               IsidaSkills.bonusOre(this.isida, state, this.target);
                 this.oresDone++;
                 this.isida.addXp(1);
             }
@@ -530,7 +530,8 @@ public final class IsidaJobs {
             ItemStack tool = this.isida.getMainHandStack();
             BlockPos best = null;
             double bestDistance = Double.MAX_VALUE;
-            for (BlockPos p : BlockPos.iterate(origin.add(-12, -8, -12), origin.add(12, 8, 12))) {
+                   int mr = IsidaSkills.mineRadius(this.isida);
+        for (BlockPos p : BlockPos.iterate(origin.add(-mr, -8, -mr), origin.add(mr, 8, mr))) {
                 BlockState state = world.getBlockState(p);
                 if (!this.isOre(state) || this.bad.contains(p)) {
                     continue;
@@ -580,7 +581,7 @@ public final class IsidaJobs {
             if (this.phase == 1) {
                 if (this.moveNear(this.standPos, 2.25)) {
                     this.phase = 2;
-                    this.timer = 200 + this.isida.getRandom().nextInt(300);
+                   this.timer = IsidaSkills.fishWait(this.isida);
                 } else if (++this.phaseTicks > 400) {
                     this.bad.add(this.standPos);
                     this.phase = 0;
@@ -602,6 +603,10 @@ public final class IsidaJobs {
                 this.full = true;
             }
             this.fishDone++;
+                        ItemStack extra = IsidaSkills.extraFish(this.isida);
+            if (!extra.isEmpty()) {
+                this.give(extra);
+            }
             if (this.fishDone % 2 == 0) {
                 this.isida.addXp(1);
             }
@@ -624,7 +629,7 @@ public final class IsidaJobs {
                 this.finish("Всё, наловила. Рыбы: " + this.fishDone + ". Корми королеву!");
                 return;
             }
-            this.timer = 200 + this.isida.getRandom().nextInt(300);
+            this.timer = IsidaSkills.fishWait(this.isida);
         }
 
         private ItemStack rollCatch() {
