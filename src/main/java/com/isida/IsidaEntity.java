@@ -462,6 +462,9 @@ public class IsidaEntity extends TameableEntity {
         this.goalSelector.add(2, new IsidaJobs.JobGoal(this));
         // Идёт за хозяйкой пешком, без телепорта.
         this.goalSelector.add(3, new CarefulFollowGoal(this, 1.1));
+        this.goalSelector.add(2, new PillarUpGoal(this));
+        this.goalSelector.add(0, new EscapeUpGoal(this));
+        this.goalSelector.add(2, new BridgeGoal(this));
         this.goalSelector.add(1, new LeaveGoal(this));
         this.goalSelector.add(2, new GoHomeGoal(this));
         this.goalSelector.add(4, new PlayWithBallGoal(this));
@@ -1544,6 +1547,413 @@ public class IsidaEntity extends TameableEntity {
         this.sayRaw(line);
         this.idleTaps = 2;
         this.idleToggleAt = now;
+    }
+
+        // ---------------------------------------------------------------- Ставит блоки под себя
+
+    private long pillarSayAfter = 0L;
+
+    private static boolean isPlaceable(ItemStack stack) {
+        if (stack.isEmpty() || !(stack.getItem() instanceof net.minecraft.item.BlockItem)) {
+            return false;
+        }
+        return stack.isOf(Items.COBBLESTONE) || stack.isOf(Items.DIRT) || stack.isOf(Items.STONE)
+            || stack.isOf(Items.COBBLED_DEEPSLATE) || stack.isOf(Items.NETHERRACK)
+            || stack.isIn(ItemTags.PLANKS) || stack.isIn(ItemTags.LOGS);
+    }
+
+    private boolean hasPlaceableBlock() {
+        net.minecraft.inventory.SimpleInventory inv = this.getIsidaInventory();
+        for (int i = 0; i < inv.size(); i++) {
+            if (isPlaceable(inv.getStack(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean placeBlockAt(BlockPos pos) {
+        net.minecraft.inventory.SimpleInventory inv = this.getIsidaInventory();
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack stack = inv.getStack(i);
+            if (!isPlaceable(stack)) {
+                continue;
+            }
+            net.minecraft.block.Block block = ((net.minecraft.item.BlockItem) stack.getItem()).getBlock();
+            this.getWorld().setBlockState(pos, block.getDefaultState());
+            stack.decrement(1);
+            if (stack.isEmpty()) {
+                inv.setStack(i, ItemStack.EMPTY);
+            }
+            inv.markDirty();
+            this.playSound(SoundEvents.BLOCK_STONE_PLACE, 1.0F, 1.0F);
+            this.swingHand(Hand.MAIN_HAND);
+            return true;
+        }
+        return false;
+    }
+
+    /** Хозяйка высоко, пройти нельзя: прыгает и ставит блок под себя, пока не поднимется. */
+    static class PillarUpGoal extends Goal {
+        private final IsidaEntity isida;
+        private int groundY;
+        private int cooldown;
+        private int totalTicks;
+
+        PillarUpGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.JUMP, Goal.Control.LOOK));
+        }
+
+        @Override
+        public boolean canStart() {
+            IsidaEntity i = this.isida;
+            if (i.left || i.isSitting() || i.isSleeping() || i.getTarget() != null
+                || IsidaJobs.current(i) != 0 || !i.isOnGround() || i.age % 20 != 0) {
+                return false;
+            }
+            LivingEntity o = i.getOwner();
+            if (o == null || o.getWorld() != i.getWorld()) {
+                return false;
+            }
+            double dy = o.getY() - i.getY();
+            double dx = o.getX() - i.getX();
+            double dz = o.getZ() - i.getZ();
+            if (dy < 2.5 || dx * dx + dz * dz > 36.0) {
+                return false;
+            }
+            var path = i.getNavigation().findPathTo(o, 1);
+            if (path != null && path.reachesTarget()) {
+                return false;
+            }
+            long now = i.getWorld().getTime();
+            if (!i.hasPlaceableBlock()) {
+                if (now >= i.pillarSayAfter) {
+                    i.pillarSayAfter = now + 2400L;
+                    i.sayRaw("Я бы к тебе поднялась, но у меня нет блоков. Положи булыжник или доски в мои ячейки.");
+                }
+                return false;
+            }
+            if (now >= i.pillarSayAfter) {
+                i.pillarSayAfter = now + 1200L;
+                i.sayRaw("Подожди! Сейчас построю себе лестницу. Королевы не лазают, они возвышаются.");
+            }
+            return true;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            LivingEntity o = this.isida.getOwner();
+            return this.totalTicks < 600 && o != null && !this.isida.left
+                && o.getY() - this.isida.getY() >= 1.5 && this.isida.hasPlaceableBlock();
+        }
+
+        @Override
+        public void start() {
+            this.totalTicks = 0;
+            this.cooldown = 0;
+            this.groundY = this.isida.getBlockPos().getY();
+        }
+
+        @Override
+        public void stop() {
+            this.isida.getNavigation().stop();
+        }
+
+        @Override
+        public void tick() {
+            IsidaEntity i = this.isida;
+            this.totalTicks++;
+            LivingEntity o = i.getOwner();
+            if (o == null) {
+                return;
+            }
+            i.getLookControl().lookAt(o, 30.0F, 30.0F);
+
+            double dx = o.getX() - i.getX();
+            double dz = o.getZ() - i.getZ();
+            if (dx * dx + dz * dz > 2.25) {
+                i.getMoveControl().moveTo(o.getX(), i.getY(), o.getZ(), 0.8);
+            }
+
+            if (i.isOnGround()) {
+                this.groundY = i.getBlockPos().getY();
+                if (--this.cooldown <= 0) {
+                    i.jump();
+                    this.cooldown = 6;
+                }
+            } else if (i.getBlockPos().getY() > this.groundY && i.getVelocity().y < 0.2) {
+                BlockPos below = i.getBlockPos().down();
+                BlockState state = i.getWorld().getBlockState(below);
+                if (state.isAir() || state.isReplaceable()) {
+                    i.placeBlockAt(below);
+                }
+            }
+        }
+    }
+
+        // ---------------------------------------------------------------- Спасение вверх и мосты
+
+    private long escapeAfter = 0L;
+    private long bridgeSayAfter = 0L;
+
+    private int mobsNear(double radius) {
+        Box area = this.getBoundingBox().expand(radius);
+        return this.getWorld().getEntitiesByClass(HostileEntity.class, area,
+            e -> !(e instanceof CreeperEntity)).size();
+    }
+
+    /** Много монстров или она ранена: строит столбик на 3 блока, ждёт наверху, потом спускается и забирает блоки. */
+    static class EscapeUpGoal extends Goal {
+        private final IsidaEntity isida;
+        private final java.util.ArrayList<BlockPos> placed = new java.util.ArrayList<>();
+        private int phase;
+        private int ticks;
+        private int cooldown;
+        private int baseY;
+        private int groundY;
+        private int calmTicks;
+
+        EscapeUpGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.JUMP, Goal.Control.LOOK));
+        }
+
+        @Override
+        public boolean canStart() {
+            IsidaEntity i = this.isida;
+            if (i.left || i.isSitting() || i.isSleeping() || !i.isOnGround() || i.age % 10 != 0) {
+                return false;
+            }
+            if (i.getWorld().getTime() < i.escapeAfter || !i.hasPlaceableBlock()) {
+                return false;
+            }
+            int near = i.mobsNear(6.0);
+            boolean weak = i.getHealth() < i.getMaxHealth() * 0.5F;
+            return near >= 3 || (near >= 1 && weak);
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return this.phase != 0 && this.ticks < 1500 && !this.isida.left;
+        }
+
+        @Override
+        public void start() {
+            this.phase = 1;
+            this.ticks = 0;
+            this.cooldown = 0;
+            this.calmTicks = 0;
+            this.placed.clear();
+            this.baseY = this.isida.getBlockPos().getY();
+            this.groundY = this.baseY;
+            this.isida.getNavigation().stop();
+            this.isida.sayRaw("Ааа, монстры! Нет уж, я наверх!");
+        }
+
+        @Override
+        public void stop() {
+            IsidaEntity i = this.isida;
+            World world = i.getWorld();
+            // Забирает свои блоки обратно, сверху вниз.
+            for (int k = this.placed.size() - 1; k >= 0; k--) {
+                BlockPos p = this.placed.get(k);
+                BlockState state = world.getBlockState(p);
+                ItemStack back = new ItemStack(state.getBlock().asItem());
+                if (isPlaceable(back)) {
+                    world.breakBlock(p, false);
+                    i.getIsidaInventory().addStack(back);
+                }
+            }
+            this.placed.clear();
+            this.phase = 0;
+            i.escapeAfter = i.getWorld().getTime() + 600L;
+            i.getNavigation().stop();
+        }
+
+        @Override
+        public void tick() {
+            IsidaEntity i = this.isida;
+            this.ticks++;
+
+            if (this.phase == 1) {
+                if (this.placed.size() >= 3) {
+                    this.phase = 2;
+                    this.calmTicks = 0;
+                    i.sayRaw("Ха! Теперь достаньте меня, если сможете!");
+                    return;
+                }
+                if (!i.hasPlaceableBlock()) {
+                    this.ticks = 9999;
+                    return;
+                }
+                if (i.isOnGround()) {
+                    this.groundY = i.getBlockPos().getY();
+                    if (--this.cooldown <= 0) {
+                        i.jump();
+                        this.cooldown = 6;
+                    }
+                } else if (i.getBlockPos().getY() > this.groundY && i.getVelocity().y < 0.2) {
+                    BlockPos below = i.getBlockPos().down();
+                    BlockState state = i.getWorld().getBlockState(below);
+                    if ((state.isAir() || state.isReplaceable()) && i.placeBlockAt(below)) {
+                        this.placed.add(below);
+                    }
+                }
+                return;
+            }
+
+            if (this.phase == 2) {
+                i.getNavigation().stop();
+                if (this.ticks % 20 == 0) {
+                    this.calmTicks = i.mobsNear(8.0) == 0 ? this.calmTicks + 20 : 0;
+                }
+                if (this.calmTicks >= 120 || this.ticks > 1200) {
+                    this.phase = 3;
+                    this.ticks = 1200;
+                }
+                return;
+            }
+
+            // Фаза 3: спускается к хозяйке.
+            if (i.isOnGround() && i.getBlockPos().getY() <= this.baseY) {
+                this.phase = 0;
+                return;
+            }
+            if (this.ticks % 20 == 0) {
+                LivingEntity o = i.getOwner();
+                if (o != null) {
+                    i.getNavigation().startMovingTo(o, 1.0);
+                } else {
+                    i.getNavigation().startMovingTo(i.getX() + 3.0, this.baseY, i.getZ(), 1.0);
+                }
+            }
+        }
+    }
+
+    /** Хозяйка за ямой, обрывом или водой на том же уровне: строит мост из блоков. */
+    static class BridgeGoal extends Goal {
+        private final IsidaEntity isida;
+        private int ticks;
+        private int cooldown;
+        private int built;
+        private boolean done;
+
+        BridgeGoal(IsidaEntity isida) {
+            this.isida = isida;
+            this.setControls(EnumSet.of(Goal.Control.MOVE, Goal.Control.LOOK));
+        }
+
+        private static net.minecraft.util.math.Direction dirTo(IsidaEntity i, LivingEntity o) {
+            double dx = o.getX() - i.getX();
+            double dz = o.getZ() - i.getZ();
+            if (Math.abs(dx) > Math.abs(dz)) {
+                return dx > 0 ? net.minecraft.util.math.Direction.EAST : net.minecraft.util.math.Direction.WEST;
+            }
+            return dz > 0 ? net.minecraft.util.math.Direction.SOUTH : net.minecraft.util.math.Direction.NORTH;
+        }
+
+        @Override
+        public boolean canStart() {
+            IsidaEntity i = this.isida;
+            if (i.left || i.isSitting() || i.isSleeping() || i.getTarget() != null
+                || IsidaJobs.current(i) != 0 || !i.isOnGround() || i.age % 20 != 10) {
+                return false;
+            }
+            LivingEntity o = i.getOwner();
+            if (o == null || o.getWorld() != i.getWorld()) {
+                return false;
+            }
+            double dx = o.getX() - i.getX();
+            double dz = o.getZ() - i.getZ();
+            double distSq = dx * dx + dz * dz;
+            if (distSq < 25.0 || distSq > 576.0 || Math.abs(o.getY() - i.getY()) > 2.5) {
+                return false;
+            }
+            var path = i.getNavigation().findPathTo(o, 1);
+            if (path != null && path.reachesTarget()) {
+                return false;
+            }
+            BlockPos ahead = i.getBlockPos().down().offset(dirTo(i, o));
+            BlockState state = i.getWorld().getBlockState(ahead);
+            if (!(state.isAir() || state.isReplaceable())) {
+                return false;
+            }
+            long now = i.getWorld().getTime();
+            if (!i.hasPlaceableBlock()) {
+                if (now >= i.bridgeSayAfter) {
+                    i.bridgeSayAfter = now + 2400L;
+                    i.sayRaw("Я бы построила мост, но блоков нет. Положи булыжник или доски в мои ячейки.");
+                }
+                return false;
+            }
+            if (now >= i.bridgeSayAfter) {
+                i.bridgeSayAfter = now + 1200L;
+                i.sayRaw("Мост так мост! Королевы не мочат лапки.");
+            }
+            return true;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return !this.done && this.ticks < 900 && this.built < 40 && !this.isida.left;
+        }
+
+        @Override
+        public void start() {
+            this.ticks = 0;
+            this.cooldown = 0;
+            this.built = 0;
+            this.done = false;
+        }
+
+        @Override
+        public void stop() {
+            this.isida.getNavigation().stop();
+        }
+
+        @Override
+        public void tick() {
+            IsidaEntity i = this.isida;
+            this.ticks++;
+            LivingEntity o = i.getOwner();
+            if (o == null) {
+                this.done = true;
+                return;
+            }
+            i.getLookControl().lookAt(o, 30.0F, 30.0F);
+            if (--this.cooldown > 0) {
+                return;
+            }
+            this.cooldown = 6;
+
+            if (this.ticks % 18 == 0) {
+                var path = i.getNavigation().findPathTo(o, 1);
+                if (path != null && path.reachesTarget()) {
+                    this.done = true;
+                    return;
+                }
+            }
+            double dx = o.getX() - i.getX();
+            double dz = o.getZ() - i.getZ();
+            if (dx * dx + dz * dz < 4.0) {
+                this.done = true;
+                return;
+            }
+
+            BlockPos ahead = i.getBlockPos().down().offset(dirTo(i, o));
+            BlockState state = i.getWorld().getBlockState(ahead);
+            if (state.isAir() || state.isReplaceable()) {
+                if (i.placeBlockAt(ahead)) {
+                    this.built++;
+                } else {
+                    this.done = true;
+                    i.sayRaw("Блоки кончились... Дальше без меня.");
+                    return;
+                }
+            }
+            i.getMoveControl().moveTo(ahead.getX() + 0.5, ahead.getY() + 1.0, ahead.getZ() + 0.5, 1.0);
+        }
     }
     
     // ---------------------------------------------------------------- Звуки (немного мяу)
