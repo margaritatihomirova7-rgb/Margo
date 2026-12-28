@@ -219,7 +219,32 @@ public class IsidaEntity extends TameableEntity {
 
     private static final String STARE_MINUTE_LINE = "Ты уже минуту смотришь. Запоминаешь моё величие?";
         private static final int RANSOM_NEEDED = 30;
+    
+    private static final String OFFER_CHOP_LINE = "Ты рубишь дерево? Так уж и быть, помогу тебе, нищета.";
+    private static final String OFFER_MINE_LINE = "Пещерные вопросы? Я в них неплоха. Могу снизойти и помочь тебе.";
+    private static final String OFFER_FISH_LINE = "Рыбачишь? Наконец-то занятие, достойное королевы. Я с тобой!";
+    private static final String OFFER_GENERIC_LINE = "Ты такая трудяга. Аж захотелось помочь, смотря на твои старания.";
 
+    private static final String[] STOP_LINES = {
+        "О? Ты закончил? Тогда и я закончила.",
+        "Хмф, если ты больше не работаешь, то и мне незачем.",
+        "Отдых? Наконец-то ты предложил что-то разумное.",
+        "Ну всё, на сегодня королевский труд окончен.",
+        "Я просто ждала, когда ты устанешь. Честно."
+    };
+
+    private static final String[] GIVE_LINES = {
+        "Держи. Это твоя доля... Не благодари слишком громко.",
+        "Вот, забирай. Мне не жалко. Просто у меня и так достаточно сокровищ.",
+        "Половина тебе, половина мне. Королевская щедрость, между прочим.",
+        "Я решила поделиться. Не каждый день тебе выпадает такая честь.",
+        "На, заслужил. Сегодня ты был вполне сносным работником.",
+        "Это тебе. Только не вздумай потратить всё на ерунду!",
+        "Хмф, держи. Не хочу, чтобы ты думал, будто я жадная.",
+        "Неплохая добыча, правда? Мы хорошо поработали. То есть я хорошо поработала.",
+        "Забирай, пока я не передумала!"
+    };
+    
     private static final String[] BALL_LINES = {
         "Шарик! Красный! Мой! Не трогай, я играю!",
         "О-о-о, шарик! Королевская игрушка!",
@@ -364,6 +389,12 @@ public class IsidaEntity extends TameableEntity {
     private long nextPlay = 0L;
     private long ballLoveAfter = 0L;
     private boolean talkOverride = false;
+    private int helpJob = 0;
+    private int ownerWorkKind = 0;
+    private long ownerLastWork = -100000L;
+    private long helpOfferAfter = 0L;
+    private boolean delivering = false;
+    private long deliverUntil = 0L;
     private BlockPos homePos = null;
     private int lostTicks = 0;
     private int grudgeSlaps = 0;
@@ -1100,7 +1131,7 @@ public class IsidaEntity extends TameableEntity {
         @Override
         public void stop() {
             this.isida.getNavigation().stop();
-            this.isida.nextPlay = this.isida.getWorld().getTime() + 6000L;
+            this.isida.nextPlay = this.isida.getWorld().getTime() + 400L;
             this.ball = null;
         }
 
@@ -1221,6 +1252,129 @@ public class IsidaEntity extends TameableEntity {
             this.isida.getNavigation().startMovingTo(h.getX() + 0.5, h.getY(), h.getZ() + 0.5, 1.2);
         }
     }
+
+
+        // ---------------------------------------------------------------- Помощь хозяйке
+
+    /** Хозяйка рубит дерево, копает руду или рыбачит (вызывается из IsidaHelp). */
+    public void noteOwnerWork(int job) {
+        this.ownerWorkKind = job;
+        this.ownerLastWork = this.getWorld().getTime();
+    }
+
+    private int lootCount() {
+        net.minecraft.inventory.SimpleInventory inv = this.getIsidaInventory();
+        int total = 0;
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack stack = inv.getStack(i);
+            if (IsidaJobs.isLoot(stack)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private void helpTick(long now) {
+        if (this.left || this.isSleeping()) {
+            return;
+        }
+        LivingEntity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity player)) {
+            return;
+        }
+        if (player.fishHook != null) {
+            this.noteOwnerWork(IsidaJobs.FISH);
+        }
+        boolean ownerWorking = now - this.ownerLastWork < 600L;
+        int active = IsidaJobs.current(this);
+
+        if (this.delivering) {
+            this.deliverTick(player, now);
+            return;
+        }
+
+        if (this.helpJob != 0) {
+            if (active != this.helpJob) {
+                // Задание закончилось само (нет целей, полные карманы).
+                this.helpJob = 0;
+                this.startDelivery(now, null);
+            } else if (!ownerWorking) {
+                IsidaJobs.stop(this);
+                this.getNavigation().stop();
+                this.helpJob = 0;
+                this.startDelivery(now, STOP_LINES[this.random.nextInt(STOP_LINES.length)]);
+            }
+            return;
+        }
+
+        if (!ownerWorking || active != 0 || now < this.helpOfferAfter || this.friendship <= 20
+            || this.isSitting() || this.getTarget() != null || this.grudgeSlaps > 0
+            || this.squaredDistanceTo(player) > 1024.0) {
+            return;
+        }
+        this.helpOfferAfter = now + 2400L;
+        int job = this.ownerWorkKind;
+        if (IsidaJobs.startQuietly(this, job)) {
+            this.helpJob = job;
+            String line;
+            if (this.random.nextInt(3) == 0) {
+                line = OFFER_GENERIC_LINE;
+            } else if (job == IsidaJobs.CHOP) {
+                line = OFFER_CHOP_LINE;
+            } else if (job == IsidaJobs.MINE) {
+                line = OFFER_MINE_LINE;
+            } else {
+                line = OFFER_FISH_LINE;
+            }
+            this.sayRaw(line);
+        } else {
+            this.sayRaw("Я бы помогла, но у меня нет нужного инструмента. Положи его в мои ячейки или кликни им по мне.");
+        }
+    }
+
+    private void startDelivery(long now, String stopLine) {
+        if (stopLine != null) {
+            this.sayRaw(stopLine);
+        }
+        if (this.lootCount() > 0) {
+            this.delivering = true;
+            this.deliverUntil = now + 3000L;
+        }
+    }
+
+    private void deliverTick(ServerPlayerEntity player, long now) {
+        if (now > this.deliverUntil || this.lootCount() <= 0 || !player.isAlive()) {
+            this.delivering = false;
+            return;
+        }
+        if (this.squaredDistanceTo(player) <= 5.0) {
+            this.getNavigation().stop();
+            this.giveLootTo(player);
+            this.delivering = false;
+            return;
+        }
+        this.getNavigation().startMovingTo(player, 1.2);
+    }
+
+    private void giveLootTo(ServerPlayerEntity player) {
+        net.minecraft.inventory.SimpleInventory inv = this.getIsidaInventory();
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack stack = inv.getStack(i);
+            if (!IsidaJobs.isLoot(stack)) {
+                continue;
+            }
+            inv.setStack(i, ItemStack.EMPTY);
+            ItemEntity item = this.dropStack(stack);
+            if (item != null) {
+                Vec3d push = player.getPos().subtract(item.getPos()).normalize().multiply(0.2).add(0.0, 0.15, 0.0);
+                item.setVelocity(push);
+                item.velocityModified = true;
+            }
+        }
+        this.swingHand(Hand.MAIN_HAND);
+        this.addFriendship(2);
+        this.sayRaw(GIVE_LINES[this.random.nextInt(GIVE_LINES.length)]);
+    }
     
     // ---------------------------------------------------------------- Звуки (немного мяу)
 
@@ -1286,6 +1440,11 @@ public class IsidaEntity extends TameableEntity {
         if (t % 20 == 10 && this.isTouchingWater() && now - this.lastWetTalk > 600L) {
             this.lastWetTalk = now;
             this.sayRaw(WET_LINES[this.random.nextInt(WET_LINES.length)]);
+        }
+
+        // Помощь хозяйке: сама идёт рубить/копать/рыбачить и приносит добычу.
+        if (t % 20 == 5) {
+            this.helpTick(now);
         }
 
         // Следит за хозяйкой: встреча, урон, смерть, коты, сон.
