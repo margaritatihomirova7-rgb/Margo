@@ -99,6 +99,22 @@ public final class IsidaJobs {
         return false;
     }
 
+    /** Это добыча, а не инструмент? */
+    public static boolean isLoot(ItemStack stack) {
+        return !stack.isEmpty() && !isTool(FISH, stack) && !isTool(CHOP, stack) && !isTool(MINE, stack);
+    }
+
+    /** Запускает задание без реплик (помощь по собственной инициативе). */
+    public static boolean startQuietly(IsidaEntity isida, int job) {
+        if (current(isida) != 0 || !ensureTool(isida, job)) {
+            return false;
+        }
+        isida.setSitting(false);
+        isida.getNavigation().stop();
+        ACTIVE.put(isida.getUuid(), job);
+        return true;
+    }
+    
     /** Нажатие кнопки задания: запустить или (если уже идёт) остановить. */
     public static void toggle(ServerPlayerEntity player, IsidaEntity isida, int job) {
         if (isida.hasLeft()) {
