@@ -41,12 +41,13 @@ public final class IsidaNetworking {
 
     /** Сколько опыта нужно до следующего уровня. */
     public static int xpNeeded(int level) {
-        return 8 + level * 4;
+       return 6 + level * 3;
     }
 
     public static void register() {
         // Тип окна Исиды (слоты и инвентарь).
         IsidaScreenHandler.register();
+        IsidaSkills.register();
 
         // Команды из окна.
         ServerPlayNetworking.registerGlobalReceiver(ACTION, (server, player, handler, buf, responseSender) -> {
@@ -99,6 +100,7 @@ public final class IsidaNetworking {
         world.spawnParticles(ParticleTypes.HEART,
             isida.getX(), isida.getBodyY(0.9), isida.getZ(), 6, 0.35, 0.35, 0.35, 0.02);
         isida.playSound(SoundEvents.ENTITY_CAT_PURR, 1.0F, 1.0F);
+        IsidaSkills.onPet(player, isida);
         tell(player, PET_LINES[isida.getRandom().nextInt(PET_LINES.length)]);
 
         // Опыт за поглаживание: не чаще раза в 2 минуты.
