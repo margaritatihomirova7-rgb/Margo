@@ -66,6 +66,7 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.tag.ItemTags;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.registry.tag.StructureTags;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -1375,6 +1376,175 @@ public class IsidaEntity extends TameableEntity {
         this.addFriendship(2);
         this.sayRaw(GIVE_LINES[this.random.nextInt(GIVE_LINES.length)]);
     }
+
+        // ---------------------------------------------------------------- Живость
+
+    private int idleTaps = 0;
+    private long idleToggleAt = 0L;
+    private long nextIdleCrouch = -1L;
+    private long flowerAfter = 0L;
+    private boolean mimicking = false;
+    private boolean ownerWasJumping = false;
+
+    private static final String[] SNIFF_GENERIC = {
+        "Цветочек! Красиво. Почти как я.",
+        "О, цветы! Понюхаю... Ап-чхи! Королевам можно чихать.",
+        "Смотри, цветочек! Я не буду его рвать. Пока."
+    };
+
+    private String flowerLine(BlockState state) {
+        if (state.isOf(Blocks.POPPY)) {
+            return "Мак! Красный, как мои мысли о рыбе.";
+        }
+        if (state.isOf(Blocks.DANDELION)) {
+            return "Одуванчик! Дуть или не дуть? Вот в чём вопрос.";
+        }
+        if (state.isOf(Blocks.BLUE_ORCHID)) {
+            return "Голубая орхидея! Редкая. Как и я.";
+        }
+        if (state.isOf(Blocks.ALLIUM)) {
+            return "Аллиум! Шарик на палочке. Совсем как мой шарик.";
+        }
+        if (state.isOf(Blocks.AZURE_BLUET)) {
+            return "Какие маленькие белые цветочки. Милота.";
+        }
+        if (state.isOf(Blocks.OXEYE_DAISY)) {
+            return "Ромашка! Любит, не любит... Конечно, любит.";
+        }
+        if (state.isOf(Blocks.CORNFLOWER)) {
+            return "Василёк! Синий, как небо. Небо я не боюсь.";
+        }
+        if (state.isOf(Blocks.LILY_OF_THE_VALLEY)) {
+            return "Ландыш! Пахнет весной. И немного ядом, кажется.";
+        }
+        if (state.isOf(Blocks.SUNFLOWER)) {
+            return "Подсолнух! Он тоже всегда смотрит на солнце. Мы родственные души.";
+        }
+        if (state.isOf(Blocks.LILAC)) {
+            return "Сирень! Мур... вот это аромат.";
+        }
+        if (state.isOf(Blocks.ROSE_BUSH)) {
+            return "Розы! Подходят королеве. Только колючки убери.";
+        }
+        if (state.isOf(Blocks.PEONY)) {
+            return "Пион! Пышный. Почти как мой хвост.";
+        }
+        if (state.isOf(Blocks.WITHER_ROSE)) {
+            return "Иссохшая роза... Мрачно. Но мне нравится. Не трогай её!";
+        }
+        if (state.isOf(Blocks.RED_TULIP) || state.isOf(Blocks.ORANGE_TULIP)
+            || state.isOf(Blocks.WHITE_TULIP) || state.isOf(Blocks.PINK_TULIP)) {
+            return "Тюльпан! Весна, мур.";
+        }
+        return SNIFF_GENERIC[this.random.nextInt(SNIFF_GENERIC.length)];
+    }
+
+    /** Присед на месте, повтор за хозяйкой, подпрыжки, реакция на цветы и костёр. */
+    private void aliveTick(long now) {
+        if (this.left || this.isSitting() || this.isSleeping() || this.getTarget() != null
+            || IsidaJobs.current(this) != 0 || this.grudgeSlaps > 0 || this.kneelDeadline >= 0L
+            || now < this.fearUntil) {
+            return;
+        }
+        LivingEntity owner = this.getOwner();
+        if (!(owner instanceof ServerPlayerEntity player)) {
+            return;
+        }
+        if (!player.isAlive()) {
+            return;
+        }
+        double distSq = this.squaredDistanceTo(player);
+
+        // Быстрые приседания (idleTaps штук).
+        if (this.idleTaps > 0) {
+            if (now >= this.idleToggleAt) {
+                if (this.crouching) {
+                    this.stopCrouch();
+                    this.idleTaps--;
+                } else {
+                    this.startCrouch();
+                }
+                this.idleToggleAt = now + 5L;
+            }
+            return;
+        }
+
+        // Повторяет за хозяйкой: присела ты, присела и она.
+        boolean ownerSneaking = player.isSneaking() && distSq < 36.0;
+        if (ownerSneaking && !this.crouching) {
+            this.mimicking = true;
+            this.startCrouch();
+        } else if (!ownerSneaking && this.mimicking) {
+            this.mimicking = false;
+            this.stopCrouch();
+        }
+
+        // Подпрыгивает, когда хозяйка прыгает рядом.
+        boolean airborne = !player.isOnGround() && !player.isTouchingWater() && player.fallDistance == 0.0F;
+        if (airborne && !this.ownerWasJumping && distSq < 36.0 && this.isOnGround()
+            && this.random.nextInt(3) == 0) {
+            this.jump();
+        }
+        this.ownerWasJumping = airborne;
+
+        if (this.mimicking) {
+            return;
+        }
+
+        // Редкие приседания, когда стоит спокойно.
+        if (this.nextIdleCrouch < 0L) {
+            this.nextIdleCrouch = now + 200L + this.random.nextInt(600);
+        } else if (now >= this.nextIdleCrouch && this.getNavigation().isIdle() && !this.crouching) {
+            this.idleTaps = 1 + this.random.nextInt(3);
+            this.idleToggleAt = now;
+            this.nextIdleCrouch = now + 300L + this.random.nextInt(900);
+        }
+
+        // Цветы и костёр поблизости.
+        if (this.age % 60 == 0 && distSq < 256.0) {
+            this.scanScenery(now);
+        }
+    }
+
+    private void scanScenery(long now) {
+        if (now < this.flowerAfter) {
+            return;
+        }
+        World world = this.getWorld();
+        BlockPos center = this.getBlockPos();
+        BlockPos flower = null;
+        BlockState flowerState = null;
+        double bestDist = Double.MAX_VALUE;
+        boolean campfire = false;
+        for (BlockPos p : BlockPos.iterate(center.add(-6, -2, -6), center.add(6, 2, 6))) {
+            BlockState state = world.getBlockState(p);
+            if (state.isIn(BlockTags.FLOWERS)) {
+                double d = p.getSquaredDistance(center);
+                if (d < bestDist) {
+                    bestDist = d;
+                    flower = p.toImmutable();
+                    flowerState = state;
+                }
+            } else if (state.isIn(BlockTags.CAMPFIRES)) {
+                campfire = true;
+            }
+        }
+
+        String line = null;
+        if (flower != null) {
+            this.getLookControl().lookAt(Vec3d.ofCenter(flower));
+            line = this.flowerLine(flowerState);
+        } else if (campfire) {
+            line = "Костёр! Мур... Тепло. Давай посидим рядом?";
+        }
+        if (line == null) {
+            return;
+        }
+        this.flowerAfter = now + 6000L;
+        this.sayRaw(line);
+        this.idleTaps = 2;
+        this.idleToggleAt = now;
+    }
     
     // ---------------------------------------------------------------- Звуки (немного мяу)
 
@@ -1445,6 +1615,10 @@ public class IsidaEntity extends TameableEntity {
         // Помощь хозяйке: сама идёт рубить/копать/рыбачить и приносит добычу.
         if (t % 20 == 5) {
             this.helpTick(now);
+        }
+
+        if (t % 2 == 0) {
+            this.aliveTick(now);
         }
 
         // Следит за хозяйкой: встреча, урон, смерть, коты, сон.
@@ -1617,7 +1791,7 @@ public class IsidaEntity extends TameableEntity {
                 }
                 this.sayRaw(lines[this.random.nextInt(lines.length)]);
             }
-        } else if (now >= this.fearUntil) {
+        } else if (now >= this.fearUntil && this.idleTaps == 0 && !this.mimicking) {
             this.stopCrouch();
         }
     }
