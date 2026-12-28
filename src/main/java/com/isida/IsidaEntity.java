@@ -95,7 +95,7 @@ import java.util.UUID;
 public class IsidaEntity extends TameableEntity {
 
     public static final int MAX_HUNGER = 100;
-    public static final int MAX_LEVEL = 20;
+    public static final int MAX_LEVEL = 30;
 
     private static final int FEAR_WARDEN = 1;
     private static final int FEAR_PHANTOM = 2;
@@ -2035,7 +2035,7 @@ public class IsidaEntity extends TameableEntity {
         if (t % 4 == 0) {
             this.watchOwner(now);
         }
-
+        IsidaSkills.tick(this);
         // Страхи: гроза, темнота, фантомы, Хранитель, редко жители.
         if (t % 40 == 20) {
             this.checkFear(now);
@@ -2058,7 +2058,9 @@ public class IsidaEntity extends TameableEntity {
 
         // Голод: -1 примерно каждые 20 секунд.
         if (t % 400 == 0 && this.hunger > 0) {
-            this.hunger--;
+           if (!IsidaSkills.skipHunger(this)) {
+    this.hunger--;
+}
             if (this.hunger == 30) {
                 this.sayRaw("Ты моя любимая хозяйка! Где рыба?");
                 this.foodRequestTime = now;
@@ -2870,7 +2872,7 @@ public class IsidaEntity extends TameableEntity {
     // ---------------------------------------------------------------- Уровни
 
     private static int xpNeeded(int level) {
-        return 8 + level * 4;
+       return 6 + level * 3;
     }
 
     public void addXp(int amount) {
