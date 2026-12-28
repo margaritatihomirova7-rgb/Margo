@@ -61,6 +61,7 @@ public class IsidaMenuScreen extends HandledScreen<IsidaScreenHandler> {
     /** Вызывается из IsidaClient: связывает тип окна с этим экраном. */
     public static void registerReceiver() {
         HandledScreens.register(IsidaScreenHandler.TYPE, IsidaMenuScreen::new);
+                IsidaSkillScreen.registerReceiver();
     }
 
     @Override
@@ -82,6 +83,14 @@ public class IsidaMenuScreen extends HandledScreen<IsidaScreenHandler> {
             new ItemStack(Items.IRON_AXE), 3, true, true);
         this.addAction(bx + 96, by, "Копать", "Нужна кирка в ячейках. Берёт руду, которую видно.",
             new ItemStack(Items.IRON_PICKAXE), 4, true, true);
+                this.addDrawableChild(ButtonWidget.builder(Text.literal("Навыки"), b -> {
+                PacketByteBuf skillBuf = PacketByteBufs.create();
+                skillBuf.writeVarInt(this.handler.entityId);
+                ClientPlayNetworking.send(com.isida.IsidaSkills.REQUEST, skillBuf);
+            })
+            .dimensions(this.x + this.backgroundWidth - 66, this.y + 3, 60, 13)
+            .tooltip(Tooltip.of(Text.literal("Очки за уровни и способности Исиды")))
+            .build());
     }
 
     private void addAction(int x, int y, String name, String tip, ItemStack icon,
@@ -161,7 +170,7 @@ public class IsidaMenuScreen extends HandledScreen<IsidaScreenHandler> {
             "Здоровье " + Math.round(health) + "/" + Math.round(maxHealth));
         this.drawBar(context, bx, top + 58, 136, 10, this.handler.hunger / 100.0F, 0xFFD98A24,
             "Сытость " + this.handler.hunger + "/100");
-        if (this.handler.level >= 20) {
+        if (this.handler.level >= 30) {
             this.drawBar(context, bx, top + 70, 136, 10, 1.0F, 0xFF4FA64F, "Макс. уровень");
         } else {
             this.drawBar(context, bx, top + 70, 136, 10,
