@@ -100,7 +100,6 @@ public final class IsidaNetworking {
         world.spawnParticles(ParticleTypes.HEART,
             isida.getX(), isida.getBodyY(0.9), isida.getZ(), 6, 0.35, 0.35, 0.35, 0.02);
         isida.playSound(SoundEvents.ENTITY_CAT_PURR, 1.0F, 1.0F);
-        IsidaSkills.onPet(player, isida);
         tell(player, PET_LINES[isida.getRandom().nextInt(PET_LINES.length)]);
 
         // Опыт за поглаживание: не чаще раза в 2 минуты.
