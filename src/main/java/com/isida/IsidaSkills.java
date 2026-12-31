@@ -225,6 +225,49 @@ public final class IsidaSkills {
         }
     }
 
+
+        // ------------------------------------------------------------ методы для IsidaJobs
+
+    /** Сколько деревьев срубить за одно задание. */
+    public static int maxTrees(IsidaEntity isida) {
+        return 5;
+    }
+
+    /** Задержка рубки: зависит от «Ловкие лапки: дерево». */
+    public static int chopDelay(IsidaEntity isida) {
+        return woodDelay(isida);
+    }
+
+    /** Радиус добычи. */
+    public static int mineRadius(IsidaEntity isida) {
+        return 1;
+    }
+
+    /** Ожидание поклёвки: 10–20 секунд. */
+    public static int fishWait(IsidaEntity isida) {
+        return 200 + isida.getRandom().nextInt(201);
+    }
+
+    /** Бонусный улов: «Запасливая королева» + «Кошачья удача». Может быть пустым. */
+    public static ItemStack extraFish(IsidaEntity isida) {
+        return stockBonus(isida, rollFish(isida));
+    }
+
+    /** Бонусная руда от «Запасливой королевы». */
+    public static void bonusOre(IsidaEntity isida, BlockState state, BlockPos pos) {
+        if (!(isida.getWorld() instanceof ServerWorld world) || !isOre(state)) {
+            return;
+        }
+        List<ItemStack> drops = Block.getDroppedStacks(state, world, pos, null, isida,
+            new ItemStack(Items.DIAMOND_PICKAXE));
+        for (ItemStack drop : drops) {
+            ItemStack rest = addToPantry(isida, stockBonus(isida, drop));
+            if (!rest.isEmpty()) {
+                isida.dropStack(rest);
+            }
+        }
+    }
+    
     // ------------------------------------------------------------ пакеты
 
     /** Игрок -> сервер: «покажи навыки». */
