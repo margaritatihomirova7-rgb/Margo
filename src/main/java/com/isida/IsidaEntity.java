@@ -2059,11 +2059,9 @@ public class IsidaEntity extends TameableEntity {
             this.houseWreck(now);
         }
 
-        // Голод: -1 примерно каждые 20 секунд.
+               // Голод: -1 примерно каждые 20 секунд.
         if (t % 400 == 0 && this.hunger > 0) {
-          this.hunger--;
-    this.hunger--;
-}
+            this.hunger--;
             if (this.hunger == 30) {
                 this.sayRaw("Ты моя любимая хозяйка! Где рыба?");
                 this.foodRequestTime = now;
