@@ -42,6 +42,8 @@ public class IsidaScreenHandler extends ScreenHandler {
     public final int xpNeeded;
     public final int hunger;
     public final boolean sitting;
+     public final int unlocked;
+     private int giftBase = 0;
 
     private final IsidaEntity isida;
 
@@ -60,6 +62,8 @@ public class IsidaScreenHandler extends ScreenHandler {
         this.xpNeeded = isida.getIsidaXpNeeded();
         this.hunger = isida.getIsidaHunger();
         this.sitting = isida.isSitting();
+        this.unlocked = IsidaSkills.pantrySlots(isida);
+        this.giftBase = IsidaSkills.countItems(isida);
         this.addAllSlots(playerInventory, new GearInventory(isida), isida.getIsidaInventory());
     }
 
@@ -73,6 +77,7 @@ public class IsidaScreenHandler extends ScreenHandler {
         this.xpNeeded = buf.readVarInt();
         this.hunger = buf.readVarInt();
         this.sitting = buf.readBoolean();
+        this.unlocked = buf.readVarInt();
         this.addAllSlots(playerInventory, new SimpleInventory(GEAR_SIZE), new SimpleInventory(STORAGE_SIZE));
     }
 
@@ -83,7 +88,7 @@ public class IsidaScreenHandler extends ScreenHandler {
         }
         // Вещи Исиды: 3 ряда по 5.
         for (int i = 0; i < STORAGE_SIZE; i++) {
-            this.addSlot(new Slot(storage, i, 108 + (i % 5) * 18, 88 + (i / 5) * 18));
+            this.addSlot(new PantrySlot(storage, i, 108 + (i % 5) * 18, 88 + (i / 5) * 18));
         }
         // Инвентарь игрока.
         for (int row = 0; row < 3; row++) {
@@ -96,6 +101,32 @@ public class IsidaScreenHandler extends ScreenHandler {
         }
     }
 
+     /** Ячейка кладовой: закрыта, пока не куплен нужный уровень навыка. */
+ private class PantrySlot extends Slot {
+     private final int pantryIndex;
+
+     PantrySlot(Inventory inventory, int index, int x, int y) {
+         super(inventory, index, x, y);
+         this.pantryIndex = index;
+     }
+
+     @Override
+     public boolean canInsert(ItemStack stack) {
+         return this.pantryIndex < IsidaScreenHandler.this.unlocked;
+     }
+ }
+
+ public boolean isLockedSlot(Slot slot) {
+     return slot.id >= GEAR_END && slot.id < STORAGE_END && slot.getIndex() >= this.unlocked;
+ }
+
+ @Override
+ public void onClosed(PlayerEntity player) {
+     super.onClosed(player);
+     if (this.isida != null && !player.getWorld().isClient) {
+         IsidaSkills.onMenuClosed(this.isida, this.giftBase);
+     }
+ }
     /** В какой слот надевается предмет: броня идёт на своё место, остальное в руку. */
     public static EquipmentSlot slotFor(ItemStack stack) {
         if (stack.getItem() instanceof ArmorItem) {
