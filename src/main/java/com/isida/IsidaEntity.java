@@ -456,6 +456,8 @@ public class IsidaEntity extends TameableEntity {
         this.goalSelector.add(1, new SwimGoal(this));
         // Монстров боится: убегает и прячется за хозяйкой. Сама не дерётся.
         this.goalSelector.add(1, new FearOfMonstersGoal(this, 1.4));
+        this.goalSelector.add(1, new IsidaCombat.AttackGoal(this));
+        this.targetSelector.add(1, new IsidaCombat.TargetGoal(this));
         this.goalSelector.add(2, new SitGoal(this));
         this.goalSelector.add(1, new AngryAtOwnerGoal(this));
         this.goalSelector.add(2, new SleepInBedGoal(this));
@@ -583,7 +585,7 @@ public class IsidaEntity extends TameableEntity {
         private LivingEntity findThreat() {
             Box box = this.isida.getBoundingBox().expand(SCARE_RANGE);
             java.util.List<LivingEntity> found = this.isida.getWorld().getEntitiesByClass(
-                LivingEntity.class, box, e -> e instanceof Monster && e.isAlive() && !e.isSpectator());
+                LivingEntity.class, box, e -> IsidaSkills.fears(this.isida, e) && e.isAlive() && !e.isSpectator());
             LivingEntity best = null;
             double bestDistance = Double.MAX_VALUE;
             for (LivingEntity e : found) {
@@ -1017,6 +1019,7 @@ public class IsidaEntity extends TameableEntity {
         }
         this.ransom += points;
         this.playSound(SoundEvents.ENTITY_GENERIC_EAT, 1.0F, 1.0F);
+        IsidaSkills.onGift(this, 1);
         if (this.ransom >= RANSOM_NEEDED) {
             this.returnFromExile();
         } else {
@@ -2757,6 +2760,7 @@ public class IsidaEntity extends TameableEntity {
                 buf.writeVarInt(xpNeeded(self.level));
                 buf.writeVarInt(self.hunger);
                 buf.writeBoolean(self.isSitting());
+                buf.writeVarInt(IsidaSkills.pantrySlots(self));
             }
 
             @Override
@@ -2783,6 +2787,7 @@ public class IsidaEntity extends TameableEntity {
         ItemStack old = this.getEquippedStack(slot).copy();
         ItemStack one = stack.copy();
         one.setCount(1);
+        IsidaSkills.onGift(this, 1);
         this.equipStack(slot, one);
         this.setEquipmentDropChance(slot, 2.0F);
         if (!player.getAbilities().creativeMode) {
@@ -2998,6 +3003,12 @@ public class IsidaEntity extends TameableEntity {
                 .append(Text.literal(line).formatted(Formatting.YELLOW)),
             false);
     }
+ @Override
+ public boolean onKilledOther(ServerWorld world, LivingEntity other) {
+     boolean result = super.onKilledOther(world, other);
+     IsidaSkills.onKill(this, other);
+     return result;
+ }
 
     // ---------------------------------------------------------------- Сохранение
 
