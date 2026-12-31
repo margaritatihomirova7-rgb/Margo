@@ -42,6 +42,9 @@ import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.damage.DamageTypes;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
 import net.minecraft.entity.mob.CreeperEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
@@ -96,6 +99,12 @@ public class IsidaEntity extends TameableEntity {
 
     public static final int MAX_HUNGER = 100;
     public static final int MAX_LEVEL = 30;
+
+    // ---------------------------------------------------------------- Эмоции
+    public static final int NORMAL = 0, HAPPY = 1, ANGRY = 2, SAD = 3, SCARED = 4;
+    private static final TrackedData<Integer> EMOTION =
+        DataTracker.registerData(IsidaEntity.class, TrackedDataHandlerRegistry.INTEGER);
+    private long emotionUntil = 0L;
 
     private static final int FEAR_WARDEN = 1;
     private static final int FEAR_PHANTOM = 2;
@@ -427,6 +436,42 @@ public class IsidaEntity extends TameableEntity {
             .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30)
             .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 1.0)
             .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 64.0);
+    }
+
+    @Override
+    protected void initDataTracker() {
+        super.initDataTracker();
+        this.dataTracker.startTracking(EMOTION, NORMAL);
+    }
+
+    public int getEmotion() {
+        return this.dataTracker.get(EMOTION);
+    }
+
+    /** Показать эмоцию на время (20 тиков = 1 секунда). */
+    public void showEmotion(int emotion, int ticks) {
+        if (this.getWorld().isClient) {
+            return;
+        }
+        this.dataTracker.set(EMOTION, emotion);
+        this.emotionUntil = this.getWorld().getTime() + ticks;
+    }
+
+    private void updateEmotion(long now) {
+        if (now < this.emotionUntil) {
+            return;
+        }
+        int emotion = NORMAL;
+        if (this.left || this.grudgeSlaps > 0 || this.friendship <= 20) {
+            emotion = ANGRY;
+        } else if (now < this.fearUntil) {
+            emotion = SCARED;
+        } else if (this.hunger <= 30) {
+            emotion = SAD;
+        } else if (this.friendship >= 70) {
+            emotion = HAPPY;
+        }
+        this.dataTracker.set(EMOTION, emotion);
     }
 
     public int getIsidaLevel() {
@@ -1994,6 +2039,10 @@ public class IsidaEntity extends TameableEntity {
         }
         long now = this.getWorld().getTime();
 
+        if (t % 10 == 0) {
+            this.updateEmotion(now);
+        }
+
         // Пока ей страшно, она держится присевшей.
         if (this.crouching) {
             this.setSneaking(true);
@@ -2601,6 +2650,7 @@ public class IsidaEntity extends TameableEntity {
         boolean result = super.damage(source, amount);
                 if (result && source.getAttacker() != null && source.getAttacker() == this.getOwner()) {
             this.addFriendship(-8);
+            this.showEmotion(ANGRY, 100);
             this.sayRaw(HIT_LINES[this.random.nextInt(HIT_LINES.length)]);
             this.makeAngryAtOwner(2);
         }
@@ -2697,6 +2747,7 @@ public class IsidaEntity extends TameableEntity {
                 }
                 this.sayRaw(line);
                 this.addFriendship(fish ? 3 : 1);
+                this.showEmotion(HAPPY, 80);
                 this.addXp(gainXp);
             }
             return ActionResult.success(client);
