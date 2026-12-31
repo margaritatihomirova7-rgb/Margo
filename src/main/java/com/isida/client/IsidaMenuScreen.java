@@ -184,6 +184,10 @@ public class IsidaMenuScreen extends HandledScreen<IsidaScreenHandler> {
             int sy = top + slot.y - 1;
             context.fill(sx, sy, sx + 18, sy + 18, GOLD_DARK);
             context.fill(sx + 1, sy + 1, sx + 17, sy + 17, INSET);
+            if (this.handler.isLockedSlot(slot)) {
+                context.fill(sx + 1, sy + 1, sx + 17, sy + 17, 0xE0000000);
+                context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("x"), sx + 9, sy + 5, 0xFFAA3030);
+            }
         }
 
         context.drawTextWithShadow(this.textRenderer, "Твой инвентарь", left + 47, top + 146, 0xFFAAAAAA);
